@@ -22,7 +22,7 @@ struct OverviewView: View {
     private var headerSection: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Local AI Environment")
+                Text("AI Environment")
                     .font(.largeTitle.bold())
                 Text("Inspect fragmented settings, compare providers side-by-side, and manage safe snapshots.")
                     .foregroundStyle(.secondary)

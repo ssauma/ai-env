@@ -3,7 +3,7 @@ name: ai-env
 description: "Inspect fragmented local AI configurations, compare settings/MCP/skills drift across providers (Claude, Codex, Gemini, Antigravity, Cursor, Devin, ChatGPT, LM Studio, etc.), check diagnostics, and create/diff safe backup snapshots via AIEnv MCP or CLI."
 ---
 
-# AIEnv Local AI Configuration Inspector
+# AIEnv Configuration Inspector
 
 Use this skill whenever the user asks about their local AI environment, settings across multiple AI tools, MCP server mismatches/drift, broken skill symlinks, or backing up/diffing local AI configs.
 
