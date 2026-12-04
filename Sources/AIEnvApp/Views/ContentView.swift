@@ -101,7 +101,7 @@ struct ContentView: View {
                 } label: {
                     Label("Rescan", systemImage: "arrow.clockwise")
                 }
-                .help("Rescan local AI configurations (Cmd+R)")
+                .help("Rescan AI configurations (Cmd+R)")
 
                 Button {
                     store.showingQuickBackupSheet = true

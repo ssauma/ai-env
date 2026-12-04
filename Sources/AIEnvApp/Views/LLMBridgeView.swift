@@ -51,7 +51,7 @@ struct LLMBridgeView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("LLM Bridge (MCP & Skill)")
                 .font(.largeTitle.bold())
-            Text("Let any LLM inspect your local AI environment, compare provider drift, and create safe redacted snapshots.")
+            Text("Let any LLM inspect your AI environment, compare provider drift, and create safe redacted snapshots.")
                 .foregroundStyle(.secondary)
         }
     }

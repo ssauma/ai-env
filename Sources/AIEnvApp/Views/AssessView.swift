@@ -47,7 +47,7 @@ struct AssessView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("System Assessment & Instruction Optimizer")
                 .font(.largeTitle.bold())
-            Text("Use locally installed AI CLIs (read-only) to audit security, MCP drift, and optimize CLAUDE.md / AGENTS.md / GEMINI.md.")
+            Text("Use installed AI CLIs (read-only) to audit security, MCP drift, and optimize CLAUDE.md / AGENTS.md / GEMINI.md.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -116,7 +116,7 @@ struct AssessView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Run Assessment with Local AI CLIs")
+                    Text("Run Assessment with Installed AI CLIs")
                         .font(.title3.weight(.semibold))
                     Text("Secrets and auth files are stripped before sending. Select multiple CLIs to cross-check in parallel.")
                         .font(.callout)
@@ -234,7 +234,7 @@ struct AssessView: View {
                 ContentUnavailableView(
                     "No Assessment Reports Yet",
                     systemImage: "sparkles.rectangle.stack",
-                    description: Text("Select one or more local AI CLIs above and click Run Assessment to analyze your setup and instruction files.")
+                    description: Text("Select one or more installed AI CLIs above and click Run Assessment to analyze your setup and instruction files.")
                 )
                 .frame(minHeight: 220)
             }
