@@ -72,6 +72,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
 echo "Packaged: $APP_DIR"
 ls -la "$MACOS_DIR" "$RESOURCES_DIR"
 echo "Launch with: open \"$APP_DIR\""
