@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: macOS Swift Build & Test
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift & Xcode versions
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Run test suite
+        run: swift test
+
+      - name: Build release .app bundle
+        run: ./scripts/run.sh --no-open
+
+      - name: Verify packaged CLI & MCP smoke test
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ./build/AIEnv.app/Contents/MacOS/ai-env-mcp \
+            --ruleset-dir "$TMP_DIR/rulesets" \
+            --backup-dir "$TMP_DIR/backups" \
+            --cli overview
+          ./build/AIEnv.app/Contents/MacOS/ai-env-mcp \
+            --ruleset-dir "$TMP_DIR/rulesets" \
+            --backup-dir "$TMP_DIR/backups" \
+            --cli instructions
