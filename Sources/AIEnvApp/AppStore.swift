@@ -1,0 +1,530 @@
+import AIEnvCore
+import AppKit
+import Foundation
+import Observation
+
+public enum AppSection: String, CaseIterable, Identifiable, Sendable {
+    case overview
+    case compare
+    case assess
+    case tools
+    case backups
+    case rulesets
+    case llmBridge
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview: return "Overview"
+        case .compare: return "Compare"
+        case .assess: return "Assess"
+        case .tools: return "Tools"
+        case .backups: return "Backups"
+        case .rulesets: return "Rulesets"
+        case .llmBridge: return "LLM Bridge"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .overview: return "square.grid.2x2"
+        case .compare: return "rectangle.split.3x1"
+        case .assess: return "sparkles.rectangle.stack"
+        case .tools: return "wrench.and.screwdriver"
+        case .backups: return "externaldrive.badge.timemachine"
+        case .rulesets: return "list.bullet.rectangle.portrait"
+        case .llmBridge: return "network"
+        }
+    }
+}
+
+@MainActor
+@Observable
+public final class AppStore {
+    public var selectedSection: AppSection = .overview
+    public var selectedToolId: String?
+
+    public var effectiveRuleset: EffectiveRuleset?
+    public var scanResult: ScanResult?
+    public var settingsMatrix: SettingsComparisonMatrix = .empty
+    public var mcpMatrix: MCPComparisonMatrix = .empty
+    public var assetMatrix: AssetComparisonMatrix = .empty
+    public var snapshots: [SnapshotRecord] = []
+    public var rulesetHistory: [RulesetHistoryEntry] = []
+    public var userOverrides: UserRulesetOverrides = .empty
+    public var skillStatus: SkillInstallStatus?
+    public var detectedCLIs: [DetectedCLIAssessor] = []
+    public var instructionInventory: InstructionInventory = .empty
+    public var assessmentRuns: [AssessmentRun] = []
+    public var isAssessing: Bool = false
+
+    public var backupRoot: URL {
+        didSet {
+            UserDefaults.standard.set(backupRoot.path, forKey: Self.backupRootDefaultsKey)
+            reloadSnapshots()
+        }
+    }
+
+    public var isBusy: Bool = false
+    public var toastMessage: String?
+    public var errorMessage: String?
+
+    public var showingQuickBackupSheet: Bool = false
+
+    private static let backupRootDefaultsKey = "AIEnv.backupRootPath"
+
+    public let rulesetManager: RulesetManager
+    public let scanner: ScannerService
+    public let editor: ConfigEditorService
+    public let snapshotService: SnapshotService
+    public let assessmentService: CLIAssessmentService
+
+    public init(
+        rulesetManager: RulesetManager = RulesetManager(),
+        scanner: ScannerService = ScannerService(),
+        editor: ConfigEditorService = ConfigEditorService(),
+        snapshotService: SnapshotService = SnapshotService(),
+        assessmentService: CLIAssessmentService = CLIAssessmentService()
+    ) {
+        self.rulesetManager = rulesetManager
+        self.scanner = scanner
+        self.editor = editor
+        self.snapshotService = snapshotService
+        self.assessmentService = assessmentService
+
+        if let saved = UserDefaults.standard.string(forKey: Self.backupRootDefaultsKey), !saved.isEmpty {
+            self.backupRoot = URL(fileURLWithPath: saved, isDirectory: true)
+        } else {
+            self.backupRoot = SnapshotService.defaultBackupRoot
+        }
+    }
+
+    public func refreshAll() async {
+        isBusy = true
+        defer { isBusy = false }
+
+        let rm = rulesetManager
+        let sc = scanner
+        let ss = snapshotService
+        let asvc = assessmentService
+        let root = backupRoot
+
+        do {
+            let payload = try await Task.detached(priority: .userInitiated) {
+                let effective = try rm.loadEffectiveRuleset()
+                let overrides = rm.loadUserOverrides()
+                let history = rm.listHistory()
+                let scan = sc.scan(ruleset: effective)
+                let settingsMat = CrossProviderComparator.buildSettingsMatrix(from: scan)
+                let mcpMat = CrossProviderComparator.buildMCPMatrix(from: scan)
+                let assetMat = CrossProviderComparator.buildAssetMatrix(from: scan)
+                let snaps = ss.listSnapshots(in: root)
+                let skillStat = LLMIntegrationService.skillInstallationStatus(homeDirectory: sc.homeDirectory)
+                let clis = asvc.detectAvailableCLIs()
+                let instr = InstructionAnalyzer.analyze(scan: scan, homeDirectory: sc.homeDirectory)
+                let runs = asvc.listRuns()
+                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs)
+            }.value
+
+            effectiveRuleset = payload.0
+            userOverrides = payload.1
+            rulesetHistory = payload.2
+            scanResult = payload.3
+            settingsMatrix = payload.4
+            mcpMatrix = payload.5
+            assetMatrix = payload.6
+            snapshots = payload.7
+            skillStatus = payload.8
+            detectedCLIs = payload.9
+            instructionInventory = payload.10
+            assessmentRuns = payload.11
+
+            if selectedToolId == nil {
+                selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func reloadSnapshots() {
+        let ss = snapshotService
+        let root = backupRoot
+        Task.detached(priority: .userInitiated) {
+            let list = ss.listSnapshots(in: root)
+            await MainActor.run {
+                self.snapshots = list
+            }
+        }
+    }
+
+    public func openTool(_ toolId: String) {
+        selectedToolId = toolId
+        selectedSection = .tools
+    }
+
+    public func showToast(_ message: String) {
+        toastMessage = message
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if self.toastMessage == message {
+                self.toastMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Config Editing & MCP
+
+    public func saveEditedConfig(text: String, for item: ScannedItem) async throws {
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.save(text: text, to: item)
+        }.value
+        await refreshAll()
+        showToast("Saved \(item.rule.label)")
+    }
+
+    public func upsertMCPServer(_ draft: MCPServerDraft, into tool: ScannedTool) async throws {
+        guard let extractor = tool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(tool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.upsertMCPServer(draft, into: tool, extractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Saved MCP '\(draft.name)' in \(tool.rule.name)")
+    }
+
+    public func deleteMCPServer(named name: String, from tool: ScannedTool) async throws {
+        guard let extractor = tool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(tool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.deleteMCPServer(named: name, from: tool, extractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Removed MCP '\(name)' from \(tool.rule.name)")
+    }
+
+    public func copyMCPServer(_ entry: MCPServerEntry, to targetTool: ScannedTool) async throws {
+        guard let extractor = targetTool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(targetTool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.copyMCPServer(entry, to: targetTool, targetExtractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Copied '\(entry.name)' to \(targetTool.rule.name)")
+    }
+
+    // MARK: - Snapshots
+
+    public func createSnapshot(label: String, secretMode: SecretMode, toolIds: Set<String>?) async throws -> SnapshotRecord {
+        guard let scanResult else {
+            throw SnapshotError.nothingSelected
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        let ss = snapshotService
+        let root = backupRoot
+        let record = try await Task.detached(priority: .userInitiated) {
+            try ss.createSnapshot(
+                label: label,
+                secretMode: secretMode,
+                toolIds: toolIds,
+                scanResult: scanResult,
+                backupRoot: root
+            )
+        }.value
+
+        snapshots = snapshotService.listSnapshots(in: backupRoot)
+        showToast("Created snapshot '\(record.manifest.label)' (\(record.manifest.entries.count) items)")
+        return record
+    }
+
+    public func restoreSnapshot(
+        _ record: SnapshotRecord,
+        selectedEntryIds: Set<String>,
+        preserveLocalSecrets: Bool
+    ) async throws -> RestoreReport {
+        guard let scanResult else {
+            throw SnapshotError.nothingSelected
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        let ss = snapshotService
+        let root = backupRoot
+        let report = try await Task.detached(priority: .userInitiated) {
+            try ss.restoreSnapshot(
+                record,
+                selectedEntryIds: selectedEntryIds,
+                preserveLocalSecrets: preserveLocalSecrets,
+                backupRoot: root,
+                currentScan: scanResult
+            )
+        }.value
+
+        await refreshAll()
+        showToast("Restored \(report.restoredCount) items (safety backup: \(report.safetySnapshotLabel))")
+        return report
+    }
+
+    public func deleteSnapshot(_ record: SnapshotRecord) {
+        do {
+            try snapshotService.deleteSnapshot(record)
+            snapshots = snapshotService.listSnapshots(in: backupRoot)
+            showToast("Deleted snapshot '\(record.manifest.label)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Rulesets
+
+    public func installRuleset(data: Data, sourceURL: String? = nil) async throws {
+        let rm = rulesetManager
+        let installed = try await Task.detached(priority: .userInitiated) {
+            try rm.installRuleset(data: data, sourceURL: sourceURL)
+        }.value
+        await refreshAll()
+        showToast("Installed ruleset v\(installed.rulesetVersion)")
+    }
+
+    public func rollbackRuleset(to entry: RulesetHistoryEntry) async throws {
+        let rm = rulesetManager
+        let rolled = try await Task.detached(priority: .userInitiated) {
+            try rm.rollback(to: entry)
+        }.value
+        await refreshAll()
+        showToast("Rolled back ruleset to v\(rolled.rulesetVersion)")
+    }
+
+    public func resetRulesetToBundled() async throws {
+        let rm = rulesetManager
+        let bundled = try await Task.detached(priority: .userInitiated) {
+            try rm.resetToBundled()
+        }.value
+        await refreshAll()
+        showToast("Reset to bundled ruleset v\(bundled.rulesetVersion)")
+    }
+
+    public func toggleToolEnabled(toolId: String, enabled: Bool) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        var disabled = Set(overrides.disabledToolIds)
+        if enabled {
+            disabled.remove(toolId)
+        } else {
+            disabled.insert(toolId)
+        }
+        overrides.disabledToolIds = disabled.sorted()
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func addCustomTool(_ tool: ToolRule) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        overrides.customTools.removeAll { $0.id == tool.id }
+        overrides.customTools.append(tool)
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+            showToast("Added custom tool '\(tool.name)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func removeCustomTool(id: String) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        overrides.customTools.removeAll { $0.id == id }
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+            showToast("Removed custom tool '\(id)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - LLM Bridge (MCP & Skill)
+
+    public func registerAIEnvMCP(in tool: ScannedTool, binaryPath: String) async throws {
+        let draft = MCPServerDraft(
+            name: "ai-env",
+            transport: "stdio",
+            command: binaryPath,
+            args: [],
+            url: "",
+            env: [:],
+            disabled: false
+        )
+        try await upsertMCPServer(draft, into: tool)
+    }
+
+    public func unregisterAIEnvMCP(from tool: ScannedTool) async throws {
+        try await deleteMCPServer(named: "ai-env", from: tool)
+    }
+
+    public func registerAIEnvMCPInAllWritableTools(binaryPath: String) async throws {
+        let writable = (scanResult?.installedTools ?? []).filter { $0.rule.mcpExtractors.contains(where: \.writable) }
+        guard !writable.isEmpty else { return }
+        let draft = MCPServerDraft(
+            name: "ai-env",
+            transport: "stdio",
+            command: binaryPath,
+            args: [],
+            url: "",
+            env: [:],
+            disabled: false
+        )
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            for tool in writable {
+                if let extractor = tool.rule.mcpExtractors.first(where: \.writable) {
+                    try ed.upsertMCPServer(draft, into: tool, extractor: extractor)
+                }
+            }
+        }.value
+        await refreshAll()
+        showToast("Registered ai-env MCP in \(writable.count) tools")
+    }
+
+    public func installAIEnvSkill(linkClaude: Bool, linkCodex: Bool, linkCursor: Bool) async throws -> SkillInstallResult {
+        let home = scanner.homeDirectory
+        let result = try await Task.detached(priority: .userInitiated) {
+            try LLMIntegrationService.installSkill(
+                homeDirectory: home,
+                linkToClaude: linkClaude,
+                linkToCodex: linkCodex,
+                linkToCursor: linkCursor
+            )
+        }.value
+        await refreshAll()
+        showToast("Installed AIEnv skill to \(result.skillFilePath)")
+        return result
+    }
+
+    public func uninstallAIEnvSkill() async throws {
+        let home = scanner.homeDirectory
+        try await Task.detached(priority: .userInitiated) {
+            try LLMIntegrationService.uninstallSkill(homeDirectory: home)
+        }.value
+        await refreshAll()
+        showToast("Uninstalled AIEnv skill")
+    }
+
+    // MARK: - System Assessment & Instruction Optimization
+
+    public func runAssessments(
+        assessorIds: Set<String>,
+        focus: AssessmentFocus,
+        customNotes: String
+    ) async -> [AssessmentRun] {
+        guard let scanResult else { return [] }
+        let selected = detectedCLIs.filter { assessorIds.contains($0.id) }
+        guard !selected.isEmpty else { return [] }
+
+        isAssessing = true
+        defer { isAssessing = false }
+
+        let asvc = assessmentService
+        let runs = await Task.detached(priority: .userInitiated) {
+            await asvc.runParallelAssessments(
+                assessors: selected,
+                focus: focus,
+                scan: scanResult,
+                customNotes: customNotes
+            )
+        }.value
+
+        assessmentRuns = assessmentService.listRuns()
+        let okCount = runs.filter { $0.errorMessage == nil }.count
+        showToast("Completed \(okCount)/\(runs.count) CLI assessment(s)")
+        return runs
+    }
+
+    public func findScannedItem(for proposal: InstructionOptimizationProposal) -> ScannedItem? {
+        guard let scan = scanResult else { return nil }
+        if let tool = scan.tools.first(where: { $0.id == proposal.toolId }) {
+            if let itemId = proposal.itemId, let item = tool.item(withId: itemId), !item.isDirectory {
+                return item
+            }
+            if let byPath = tool.items.first(where: { $0.rule.path == proposal.path }) {
+                return byPath
+            }
+        }
+        return scan.tools.flatMap(\.items).first { $0.rule.path == proposal.path }
+    }
+
+    public func loadCurrentInstructionText(for proposal: InstructionOptimizationProposal) -> String {
+        if let item = findScannedItem(for: proposal),
+           let doc = try? editor.loadEditableContent(for: item) {
+            return doc.originalText
+        }
+        let expanded = PathUtilities.expandTilde(proposal.path, homeDirectory: scanner.homeDirectory)
+        return (try? String(contentsOf: expanded, encoding: .utf8)) ?? ""
+    }
+
+    public func applyInstructionOptimization(_ proposal: InstructionOptimizationProposal) async throws {
+        if let item = findScannedItem(for: proposal), !item.isDirectory {
+            try await saveEditedConfig(text: proposal.optimizedContent, for: item)
+            return
+        }
+
+        // Direct path fallback (e.g. a file inside rules/* directory)
+        let targetURL = PathUtilities.expandTilde(proposal.path, homeDirectory: scanner.homeDirectory)
+        let syntheticRule = ConfigItemRule(
+            id: proposal.itemId ?? "instruction-rule",
+            label: targetURL.lastPathComponent,
+            path: proposal.path,
+            kind: .rules,
+            format: .markdown
+        )
+        let syntheticItem = ScannedItem(
+            toolId: proposal.toolId,
+            rule: syntheticRule,
+            resolvedURL: targetURL,
+            exists: FileManager.default.fileExists(atPath: targetURL.path),
+            isDirectory: false,
+            size: 0,
+            modifiedAt: nil,
+            symlinkInfo: .notSymlink,
+            parsedValue: nil,
+            parseError: nil,
+            children: []
+        )
+        try await saveEditedConfig(text: proposal.optimizedContent, for: syntheticItem)
+    }
+
+    public func deleteAssessmentRun(_ run: AssessmentRun) {
+        do {
+            try assessmentService.deleteRun(id: run.id)
+            assessmentRuns = assessmentService.listRuns()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Helpers
+
+    public func revealInFinder(_ url: URL) {
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let parent = url.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: parent.path) {
+                NSWorkspace.shared.open(parent)
+            }
+        }
+    }
+}

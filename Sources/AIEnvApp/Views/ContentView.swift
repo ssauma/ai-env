@@ -1,0 +1,148 @@
+import AIEnvCore
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: Binding<AppSection?>(
+                get: { store.selectedSection },
+                set: { if let v = $0 { store.selectedSection = v } }
+            )) {
+                Section("Workspace") {
+                    ForEach(AppSection.allCases) { section in
+                        Label(section.title, systemImage: section.systemImage)
+                            .tag(section)
+                    }
+                }
+
+                if let installed = store.scanResult?.installedTools, !installed.isEmpty {
+                    Section("Detected Tools (\(installed.count))") {
+                        ForEach(installed) { tool in
+                            Button {
+                                store.openTool(tool.id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: tool.rule.symbolName)
+                                        .frame(width: 16)
+                                        .foregroundStyle(.secondary)
+                                    Text(tool.rule.name)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if tool.errorCount > 0 {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                    } else {
+                                        Text("\(tool.existingItemCount)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Divider()
+                    HStack {
+                        Text("Ruleset v\(store.effectiveRuleset?.activeVersion ?? "-")")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                        Spacer()
+                        if let scanned = store.scanResult?.scannedAt {
+                            Text(scanned, style: .time)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+                .background(.ultraThinMaterial)
+            }
+            .navigationSplitViewColumnWidth(min: 220, ideal: 245, max: 300)
+        } detail: {
+            Group {
+                switch store.selectedSection {
+                case .overview:
+                    OverviewView(store: store)
+                case .compare:
+                    CompareView(store: store)
+                case .assess:
+                    AssessView(store: store)
+                case .tools:
+                    ToolsView(store: store)
+                case .backups:
+                    BackupsView(store: store)
+                case .rulesets:
+                    RulesetsView(store: store)
+                case .llmBridge:
+                    LLMBridgeView(store: store)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if store.isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    Label("Rescan", systemImage: "arrow.clockwise")
+                }
+                .help("Rescan local AI configurations (Cmd+R)")
+
+                Button {
+                    store.showingQuickBackupSheet = true
+                } label: {
+                    Label("Quick Backup", systemImage: "externaldrive.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Create a backup snapshot now (Cmd+B)")
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if let toast = store.toastMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(toast)
+                        .font(.callout)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+                )
+                .shadow(radius: 6, y: 2)
+                .padding(20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
+        .sheet(isPresented: $store.showingQuickBackupSheet) {
+            CreateSnapshotSheet(store: store)
+        }
+        .alert("Error", isPresented: Binding(
+            get: { store.errorMessage != nil },
+            set: { if !$0 { store.errorMessage = nil } }
+        )) {
+            Button("OK") { store.errorMessage = nil }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+    }
+}
