@@ -1,0 +1,33 @@
+name: Feature Request
+description: Suggest an improvement or new capability for AIEnv
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem or workflow friction does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the UX, CLI/MCP behavior, or architecture you envision.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary Area
+      options:
+        - Overview / Diagnostics
+        - Compare (Settings / MCP / Skills)
+        - Assess & Instruction Optimizer
+        - Tools & Editor
+        - Backups & Restore
+        - Rulesets
+        - MCP Server / Companion Skill
+    validations:
+      required: true

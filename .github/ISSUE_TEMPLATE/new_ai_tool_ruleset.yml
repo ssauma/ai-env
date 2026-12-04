@@ -1,0 +1,39 @@
+name: New AI Tool Ruleset
+description: Request or propose adding a new AI tool definition to builtin-ruleset.json
+title: "[Ruleset]: Add "
+labels: ["ruleset"]
+body:
+  - type: input
+    id: tool_name
+    attributes:
+      label: Tool Name & Provider
+      placeholder: "e.g. Warp AI (Warp)"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - cliAgent
+        - ide
+        - desktop
+        - shared
+        - localModel
+    validations:
+      required: true
+  - type: textarea
+    id: paths
+    attributes:
+      label: macOS Config, MCP, Rules & Preferences Paths
+      description: List `~/` paths, file formats (`json`, `toml`, `plist`, `yaml`, `markdown`, `directory`), and any cache/auth files to exclude.
+      placeholder: |
+        - ~/.tool/settings.json (json)
+        - ~/Library/Preferences/com.example.tool.plist (plist)
+    validations:
+      required: true
+  - type: input
+    id: mcp_keypath
+    attributes:
+      label: MCP Key Path (if applicable)
+      placeholder: "e.g. mcpServers or mcp_servers"

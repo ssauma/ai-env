@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in AIEnv
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting a bug! Please share your environment details below.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear description of what happened vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Open AIEnv.app
+        2. Navigate to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS Version
+      placeholder: "e.g. macOS 15.2 (Apple Silicon)"
+    validations:
+      required: true
+  - type: input
+    id: swift
+    attributes:
+      label: Xcode / Swift Version
+      placeholder: "e.g. Xcode 16.2 / Swift 6.0"
+  - type: input
+    id: affected_tool
+    attributes:
+      label: Affected AI Tool / Config Format (if applicable)
+      placeholder: "e.g. codex (~/.codex/config.toml), chatgpt-desktop (.plist)"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Output / Error Message
+      description: Please redact any API keys or tokens before pasting.
+      render: shell
