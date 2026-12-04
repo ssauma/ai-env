@@ -86,6 +86,18 @@ struct LLMBridgeView: View {
                     store.showToast("Copied MCP TOML snippet")
                 }
                 .buttonStyle(.bordered)
+
+                Button("Register All") {
+                    Task {
+                        do {
+                            try await store.registerAIEnvMCPInAllWritableTools(binaryPath: binaryPath)
+                        } catch {
+                            store.errorMessage = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(writableMCPTools.isEmpty)
             }
 
             Divider()
@@ -121,6 +133,19 @@ struct LLMBridgeView: View {
                                 text: isRegistered ? "Registered" : "Not Registered",
                                 color: isRegistered ? .green : .secondary
                             )
+                            if isRegistered {
+                                Button("Unregister", role: .destructive) {
+                                    Task {
+                                        do {
+                                            try await store.unregisterAIEnvMCP(from: tool)
+                                        } catch {
+                                            store.errorMessage = error.localizedDescription
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                             Button(isRegistered ? "Update Path" : "Register MCP") {
                                 Task {
                                     do {
@@ -162,6 +187,18 @@ struct LLMBridgeView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if status?.isSharedSkillInstalled == true {
+                    Button("Uninstall", role: .destructive) {
+                        Task {
+                            do {
+                                try await store.uninstallAIEnvSkill()
+                            } catch {
+                                store.errorMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
                 Button(status?.isSharedSkillInstalled == true ? "Update Skill" : "Install Skill") {
                     Task {
                         do {
@@ -230,6 +267,7 @@ struct LLMBridgeView: View {
                 toolDocRow("aienv_list_snapshots", "List available backup snapshots.")
                 toolDocRow("aienv_create_snapshot", "Create a redacted or full snapshot before making changes.")
                 toolDocRow("aienv_diff_snapshot", "Diff a snapshot against current local configuration files.")
+                toolDocRow("aienv_instruction_audit", "Audit CLAUDE.md, AGENTS.md, GEMINI.md tokens, heading overlap & CLIs.")
             }
             .padding(.top, 4)
         }

@@ -74,6 +74,8 @@ struct ContentView: View {
                     OverviewView(store: store)
                 case .compare:
                     CompareView(store: store)
+                case .assess:
+                    AssessView(store: store)
                 case .tools:
                     ToolsView(store: store)
                 case .backups:

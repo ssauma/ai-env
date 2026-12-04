@@ -20,6 +20,7 @@ If the `ai-env` MCP server is connected, call its tools directly (all outputs au
 4. `aienv_list_mcp_servers` — List all MCP servers across tools, showing transport/command/url, drift/conflict status, and env key names (values stay masked).
 5. `aienv_list_snapshots` / `aienv_diff_snapshot` — Inspect existing backups and compare against current local configs.
 6. `aienv_create_snapshot` — Create a safety snapshot (`secretMode: "redacted"` by default, or `"full"`) before modifying any local AI config.
+7. `aienv_instruction_audit` — Audit `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, and `rules/*` for line/token counts, heading overlap across providers, redacted contents, and detected local AI CLIs.
 
 ## Fallback: `ai-env-mcp --cli`
 
@@ -34,6 +35,7 @@ ai-env-mcp --cli overview
 ai-env-mcp --cli compare --scope all --only-diff
 ai-env-mcp --cli tool <toolId>
 ai-env-mcp --cli mcp --only-diff
+ai-env-mcp --cli instructions
 ai-env-mcp --cli snapshots
 ai-env-mcp --cli diff <snapshotId>
 ```

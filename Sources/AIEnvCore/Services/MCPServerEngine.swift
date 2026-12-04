@@ -98,6 +98,8 @@ public final class AIEnvMCPServer: Sendable {
                 payload = try buildMCPListPayload(onlyDrift: onlyDrift)
             case "snapshots":
                 payload = buildSnapshotsPayload()
+            case "instructions":
+                payload = try buildInstructionAuditPayload()
             case "diff":
                 guard let snapId = rest.first(where: { !$0.hasPrefix("--") }) else {
                     return (1, "Missing <snapshotId>. Usage: ai-env-mcp --cli diff <snapshotId>")
@@ -133,6 +135,7 @@ public final class AIEnvMCPServer: Sendable {
           tool <toolId> [--item <id>] [--include-volatile]
                                                    Inspect a specific tool's redacted settings and items
           mcp [--only-diff]                        List all MCP servers with drift status and env key names
+          instructions                             Audit global instruction files (CLAUDE.md, AGENTS.md, GEMINI.md) and detected CLIs
           snapshots                                List available backup snapshots
           diff <snapshotId> [--all]                Compare a snapshot against current local configuration
         """
@@ -206,6 +209,9 @@ public final class AIEnvMCPServer: Sendable {
                 let onlyChanged = args["onlyChanged"]?.boolValue ?? true
                 payload = try buildDiffSnapshotPayload(snapshotId: snapshotId, onlyChanged: onlyChanged)
 
+            case "aienv_instruction_audit":
+                payload = try buildInstructionAuditPayload()
+
             default:
                 return errorResponse(id: id, code: -32602, message: "Unknown tool: \(name)")
             }
@@ -241,6 +247,8 @@ public final class AIEnvMCPServer: Sendable {
                 payload = try buildComparePayload(scope: "mcp", onlyDifferences: false)
             case "aienv://compare/assets":
                 payload = try buildComparePayload(scope: "assets", onlyDifferences: false)
+            case "aienv://instructions":
+                payload = try buildInstructionAuditPayload()
             case "aienv://ruleset":
                 let effective = try rulesetManager.loadEffectiveRuleset()
                 payload = .object([
@@ -632,6 +640,43 @@ public final class AIEnvMCPServer: Sendable {
         ])
     }
 
+    public func buildInstructionAuditPayload() throws -> ConfigValue {
+        let effective = try rulesetManager.loadEffectiveRuleset()
+        let scan = scanner.scan(ruleset: effective)
+        let inventory = InstructionAnalyzer.analyze(scan: scan, homeDirectory: scanner.homeDirectory)
+        let assessorService = CLIAssessmentService(homeDirectory: scanner.homeDirectory)
+        let detectedCLIs = assessorService.detectAvailableCLIs()
+
+        return .object([
+            "totalEstimatedTokens": .int(Int64(inventory.totalEstimatedTokens)),
+            "documentCount": .int(Int64(inventory.documents.count)),
+            "sharedHeadingOverlap": .array(inventory.sharedHeadingOverlap.map(ConfigValue.string)),
+            "uniqueHeadingsByTool": .object(inventory.uniqueHeadingsByTool.mapValues { .array($0.map(ConfigValue.string)) }),
+            "detectedCLIs": .array(detectedCLIs.map { cli in
+                .object([
+                    "id": .string(cli.id),
+                    "name": .string(cli.name),
+                    "provider": .string(cli.provider),
+                    "executablePath": .string(cli.executablePath),
+                    "version": .string(cli.version)
+                ])
+            }),
+            "documents": .array(inventory.documents.map { doc in
+                .object([
+                    "toolId": .string(doc.toolId),
+                    "toolName": .string(doc.toolName),
+                    "itemId": .string(doc.itemId),
+                    "path": .string(doc.path),
+                    "lineCount": .int(Int64(doc.lineCount)),
+                    "byteCount": .int(Int64(doc.byteCount)),
+                    "estimatedTokens": .int(Int64(doc.estimatedTokens)),
+                    "headings": .array(doc.headings.map(ConfigValue.string)),
+                    "content": .string(doc.redactedContent)
+                ])
+            })
+        ])
+    }
+
     // MARK: - Tool & Resource Schemas
 
     private func toolDefinitions() -> ConfigValue {
@@ -729,6 +774,12 @@ public final class AIEnvMCPServer: Sendable {
                     ])
                 ],
                 required: ["snapshotId"]
+            ),
+            toolDef(
+                name: "aienv_instruction_audit",
+                description: "Audit global instruction files (CLAUDE.md, AGENTS.md, GEMINI.md, rules/*) for token cost, heading overlap across providers, redacted content, and detected local AI CLIs.",
+                properties: [:],
+                required: []
             )
         ])
     }
@@ -757,6 +808,7 @@ public final class AIEnvMCPServer: Sendable {
             resourceDef(uri: "aienv://compare/settings", name: "Provider Settings Comparison", description: "Cross-provider settings and model matrix"),
             resourceDef(uri: "aienv://compare/mcp", name: "MCP Drift Matrix", description: "Cross-provider MCP server comparison"),
             resourceDef(uri: "aienv://compare/assets", name: "Skills & Rules Matrix", description: "Cross-provider skills, rules, agents, and hooks matrix"),
+            resourceDef(uri: "aienv://instructions", name: "Global Instruction Audit", description: "Token counts, heading overlap, and redacted contents of CLAUDE.md, AGENTS.md, GEMINI.md"),
             resourceDef(uri: "aienv://ruleset", name: "Active AIEnv Ruleset", description: "Currently active tool definitions")
         ])
     }

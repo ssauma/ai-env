@@ -6,6 +6,7 @@ import Observation
 public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     case overview
     case compare
+    case assess
     case tools
     case backups
     case rulesets
@@ -17,6 +18,7 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .overview: return "Overview"
         case .compare: return "Compare"
+        case .assess: return "Assess"
         case .tools: return "Tools"
         case .backups: return "Backups"
         case .rulesets: return "Rulesets"
@@ -28,6 +30,7 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .overview: return "square.grid.2x2"
         case .compare: return "rectangle.split.3x1"
+        case .assess: return "sparkles.rectangle.stack"
         case .tools: return "wrench.and.screwdriver"
         case .backups: return "externaldrive.badge.timemachine"
         case .rulesets: return "list.bullet.rectangle.portrait"
@@ -51,6 +54,10 @@ public final class AppStore {
     public var rulesetHistory: [RulesetHistoryEntry] = []
     public var userOverrides: UserRulesetOverrides = .empty
     public var skillStatus: SkillInstallStatus?
+    public var detectedCLIs: [DetectedCLIAssessor] = []
+    public var instructionInventory: InstructionInventory = .empty
+    public var assessmentRuns: [AssessmentRun] = []
+    public var isAssessing: Bool = false
 
     public var backupRoot: URL {
         didSet {
@@ -71,17 +78,20 @@ public final class AppStore {
     public let scanner: ScannerService
     public let editor: ConfigEditorService
     public let snapshotService: SnapshotService
+    public let assessmentService: CLIAssessmentService
 
     public init(
         rulesetManager: RulesetManager = RulesetManager(),
         scanner: ScannerService = ScannerService(),
         editor: ConfigEditorService = ConfigEditorService(),
-        snapshotService: SnapshotService = SnapshotService()
+        snapshotService: SnapshotService = SnapshotService(),
+        assessmentService: CLIAssessmentService = CLIAssessmentService()
     ) {
         self.rulesetManager = rulesetManager
         self.scanner = scanner
         self.editor = editor
         self.snapshotService = snapshotService
+        self.assessmentService = assessmentService
 
         if let saved = UserDefaults.standard.string(forKey: Self.backupRootDefaultsKey), !saved.isEmpty {
             self.backupRoot = URL(fileURLWithPath: saved, isDirectory: true)
@@ -97,6 +107,7 @@ public final class AppStore {
         let rm = rulesetManager
         let sc = scanner
         let ss = snapshotService
+        let asvc = assessmentService
         let root = backupRoot
 
         do {
@@ -110,7 +121,10 @@ public final class AppStore {
                 let assetMat = CrossProviderComparator.buildAssetMatrix(from: scan)
                 let snaps = ss.listSnapshots(in: root)
                 let skillStat = LLMIntegrationService.skillInstallationStatus(homeDirectory: sc.homeDirectory)
-                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps, skillStat)
+                let clis = asvc.detectAvailableCLIs()
+                let instr = InstructionAnalyzer.analyze(scan: scan, homeDirectory: sc.homeDirectory)
+                let runs = asvc.listRuns()
+                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs)
             }.value
 
             effectiveRuleset = payload.0
@@ -122,6 +136,9 @@ public final class AppStore {
             assetMatrix = payload.6
             snapshots = payload.7
             skillStatus = payload.8
+            detectedCLIs = payload.9
+            instructionInventory = payload.10
+            assessmentRuns = payload.11
 
             if selectedToolId == nil {
                 selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
@@ -354,6 +371,34 @@ public final class AppStore {
         try await upsertMCPServer(draft, into: tool)
     }
 
+    public func unregisterAIEnvMCP(from tool: ScannedTool) async throws {
+        try await deleteMCPServer(named: "ai-env", from: tool)
+    }
+
+    public func registerAIEnvMCPInAllWritableTools(binaryPath: String) async throws {
+        let writable = (scanResult?.installedTools ?? []).filter { $0.rule.mcpExtractors.contains(where: \.writable) }
+        guard !writable.isEmpty else { return }
+        let draft = MCPServerDraft(
+            name: "ai-env",
+            transport: "stdio",
+            command: binaryPath,
+            args: [],
+            url: "",
+            env: [:],
+            disabled: false
+        )
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            for tool in writable {
+                if let extractor = tool.rule.mcpExtractors.first(where: \.writable) {
+                    try ed.upsertMCPServer(draft, into: tool, extractor: extractor)
+                }
+            }
+        }.value
+        await refreshAll()
+        showToast("Registered ai-env MCP in \(writable.count) tools")
+    }
+
     public func installAIEnvSkill(linkClaude: Bool, linkCodex: Bool, linkCursor: Bool) async throws -> SkillInstallResult {
         let home = scanner.homeDirectory
         let result = try await Task.detached(priority: .userInitiated) {
@@ -367,6 +412,107 @@ public final class AppStore {
         await refreshAll()
         showToast("Installed AIEnv skill to \(result.skillFilePath)")
         return result
+    }
+
+    public func uninstallAIEnvSkill() async throws {
+        let home = scanner.homeDirectory
+        try await Task.detached(priority: .userInitiated) {
+            try LLMIntegrationService.uninstallSkill(homeDirectory: home)
+        }.value
+        await refreshAll()
+        showToast("Uninstalled AIEnv skill")
+    }
+
+    // MARK: - System Assessment & Instruction Optimization
+
+    public func runAssessments(
+        assessorIds: Set<String>,
+        focus: AssessmentFocus,
+        customNotes: String
+    ) async -> [AssessmentRun] {
+        guard let scanResult else { return [] }
+        let selected = detectedCLIs.filter { assessorIds.contains($0.id) }
+        guard !selected.isEmpty else { return [] }
+
+        isAssessing = true
+        defer { isAssessing = false }
+
+        let asvc = assessmentService
+        let runs = await Task.detached(priority: .userInitiated) {
+            await asvc.runParallelAssessments(
+                assessors: selected,
+                focus: focus,
+                scan: scanResult,
+                customNotes: customNotes
+            )
+        }.value
+
+        assessmentRuns = assessmentService.listRuns()
+        let okCount = runs.filter { $0.errorMessage == nil }.count
+        showToast("Completed \(okCount)/\(runs.count) CLI assessment(s)")
+        return runs
+    }
+
+    public func findScannedItem(for proposal: InstructionOptimizationProposal) -> ScannedItem? {
+        guard let scan = scanResult else { return nil }
+        if let tool = scan.tools.first(where: { $0.id == proposal.toolId }) {
+            if let itemId = proposal.itemId, let item = tool.item(withId: itemId), !item.isDirectory {
+                return item
+            }
+            if let byPath = tool.items.first(where: { $0.rule.path == proposal.path }) {
+                return byPath
+            }
+        }
+        return scan.tools.flatMap(\.items).first { $0.rule.path == proposal.path }
+    }
+
+    public func loadCurrentInstructionText(for proposal: InstructionOptimizationProposal) -> String {
+        if let item = findScannedItem(for: proposal),
+           let doc = try? editor.loadEditableContent(for: item) {
+            return doc.originalText
+        }
+        let expanded = PathUtilities.expandTilde(proposal.path, homeDirectory: scanner.homeDirectory)
+        return (try? String(contentsOf: expanded, encoding: .utf8)) ?? ""
+    }
+
+    public func applyInstructionOptimization(_ proposal: InstructionOptimizationProposal) async throws {
+        if let item = findScannedItem(for: proposal), !item.isDirectory {
+            try await saveEditedConfig(text: proposal.optimizedContent, for: item)
+            return
+        }
+
+        // Direct path fallback (e.g. a file inside rules/* directory)
+        let targetURL = PathUtilities.expandTilde(proposal.path, homeDirectory: scanner.homeDirectory)
+        let syntheticRule = ConfigItemRule(
+            id: proposal.itemId ?? "instruction-rule",
+            label: targetURL.lastPathComponent,
+            path: proposal.path,
+            kind: .rules,
+            format: .markdown
+        )
+        let syntheticItem = ScannedItem(
+            toolId: proposal.toolId,
+            rule: syntheticRule,
+            resolvedURL: targetURL,
+            exists: FileManager.default.fileExists(atPath: targetURL.path),
+            isDirectory: false,
+            size: 0,
+            modifiedAt: nil,
+            symlinkInfo: .notSymlink,
+            parsedValue: nil,
+            parseError: nil,
+            children: []
+        )
+        try await saveEditedConfig(text: proposal.optimizedContent, for: syntheticItem)
+    }
+
+    public func deleteAssessmentRun(_ run: AssessmentRun) {
+        do {
+            try assessmentService.deleteRun(id: run.id)
+            assessmentRuns = assessmentService.listRuns()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Helpers

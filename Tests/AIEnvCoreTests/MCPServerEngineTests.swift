@@ -84,7 +84,7 @@ final class MCPServerEngineTests: XCTestCase {
 
         let listResp = try JSONCodec.parse(try XCTUnwrap(server.handleRequestLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#)))
         let tools = listResp.value(atKeyPath: "result.tools")?.arrayValue ?? []
-        XCTAssertEqual(tools.count, 7)
+        XCTAssertEqual(tools.count, 8)
 
         // 4. aienv_get_tool_config redacts secrets & omits volatile keys by default
         let getToolReq = #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aienv_get_tool_config","arguments":{"toolId":"claude-code"}}}"#
@@ -129,7 +129,7 @@ final class MCPServerEngineTests: XCTestCase {
 
         // 8. Resources list & read
         let resList = try JSONCodec.parse(try XCTUnwrap(server.handleRequestLine(#"{"jsonrpc":"2.0","id":9,"method":"resources/list"}"#)))
-        XCTAssertEqual(resList.value(atKeyPath: "result.resources")?.arrayValue?.count, 5)
+        XCTAssertEqual(resList.value(atKeyPath: "result.resources")?.arrayValue?.count, 6)
         let resRead = try JSONCodec.parse(try XCTUnwrap(server.handleRequestLine(#"{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"aienv://compare/mcp"}}"#)))
         let resText = try XCTUnwrap(resRead.value(atKeyPath: "result.contents")?.arrayValue?.first?.value(atKeyPath: "text")?.stringValue)
         XCTAssertTrue(resText.contains("github-mcp-server"))
@@ -166,6 +166,13 @@ final class MCPServerEngineTests: XCTestCase {
         XCTAssertTrue(status.isLinkedInClaude)
         XCTAssertTrue(status.isLinkedInCodex)
         XCTAssertFalse(status.isLinkedInCursor)
+
+        // Uninstall skill cleanly removes shared dir & symlinks
+        try LLMIntegrationService.uninstallSkill(homeDirectory: home)
+        let afterUninstall = LLMIntegrationService.skillInstallationStatus(homeDirectory: home)
+        XCTAssertFalse(afterUninstall.isSharedSkillInstalled)
+        XCTAssertFalse(afterUninstall.isLinkedInClaude)
+        XCTAssertFalse(afterUninstall.isLinkedInCodex)
 
         // Snippet helpers
         let jsonSnippet = LLMIntegrationService.generateJSONSnippet(binaryPath: "/Applications/AIEnv.app/Contents/MacOS/ai-env-mcp")

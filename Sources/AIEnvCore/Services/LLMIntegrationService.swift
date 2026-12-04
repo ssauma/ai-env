@@ -206,4 +206,22 @@ public enum LLMIntegrationService {
             skippedLinks: skippedLinks
         )
     }
+
+    public static func uninstallSkill(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws {
+        let fm = FileManager.default
+        let sharedDir = homeDirectory.appendingPathComponent(".agents/skills/ai-env", isDirectory: true)
+        if PathUtilities.entryExists(at: sharedDir) {
+            try fm.removeItem(at: sharedDir)
+        }
+
+        for baseDir in [".claude", ".codex", ".cursor"] {
+            let linkURL = homeDirectory.appendingPathComponent("\(baseDir)/skills/ai-env")
+            let symInfo = PathUtilities.inspectSymlink(at: linkURL)
+            if symInfo.isSymlink, (symInfo.target ?? "").contains(".agents/skills/ai-env") {
+                try? fm.removeItem(at: linkURL)
+            }
+        }
+    }
 }
