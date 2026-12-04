@@ -80,6 +80,8 @@ struct ContentView: View {
                     BackupsView(store: store)
                 case .rulesets:
                     RulesetsView(store: store)
+                case .llmBridge:
+                    LLMBridgeView(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

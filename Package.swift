@@ -14,6 +14,10 @@ let package = Package(
         .executable(
             name: "AIEnvApp",
             targets: ["AIEnvApp"]
+        ),
+        .executable(
+            name: "ai-env-mcp",
+            targets: ["AIEnvMCP"]
         )
     ],
     targets: [
@@ -25,6 +29,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "AIEnvApp",
+            dependencies: ["AIEnvCore"]
+        ),
+        .executableTarget(
+            name: "AIEnvMCP",
             dependencies: ["AIEnvCore"]
         ),
         .testTarget(

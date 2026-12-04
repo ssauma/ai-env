@@ -4,15 +4,21 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building AIEnvApp (release)..."
+echo "Building AIEnvApp & ai-env-mcp (release)..."
 swift build -c release
 
 BIN_PATH="$(swift build -c release --show-bin-path)"
 EXECUTABLE="$BIN_PATH/AIEnvApp"
+MCP_EXECUTABLE="$BIN_PATH/ai-env-mcp"
 CORE_BUNDLE="$BIN_PATH/AIEnv_AIEnvCore.bundle"
 
 if [[ ! -f "$EXECUTABLE" ]]; then
   echo "Error: executable not found at $EXECUTABLE" >&2
+  exit 1
+fi
+
+if [[ ! -f "$MCP_EXECUTABLE" ]]; then
+  echo "Error: MCP executable not found at $MCP_EXECUTABLE" >&2
   exit 1
 fi
 
@@ -25,7 +31,8 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$EXECUTABLE" "$MACOS_DIR/AIEnvApp"
-chmod +x "$MACOS_DIR/AIEnvApp"
+cp "$MCP_EXECUTABLE" "$MACOS_DIR/ai-env-mcp"
+chmod +x "$MACOS_DIR/AIEnvApp" "$MACOS_DIR/ai-env-mcp"
 
 if [[ -d "$CORE_BUNDLE" ]]; then
   cp -R "$CORE_BUNDLE" "$RESOURCES_DIR/"

@@ -9,6 +9,7 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     case tools
     case backups
     case rulesets
+    case llmBridge
 
     public var id: String { rawValue }
 
@@ -19,6 +20,7 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
         case .tools: return "Tools"
         case .backups: return "Backups"
         case .rulesets: return "Rulesets"
+        case .llmBridge: return "LLM Bridge"
         }
     }
 
@@ -29,6 +31,7 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
         case .tools: return "wrench.and.screwdriver"
         case .backups: return "externaldrive.badge.timemachine"
         case .rulesets: return "list.bullet.rectangle.portrait"
+        case .llmBridge: return "network"
         }
     }
 }
@@ -47,6 +50,7 @@ public final class AppStore {
     public var snapshots: [SnapshotRecord] = []
     public var rulesetHistory: [RulesetHistoryEntry] = []
     public var userOverrides: UserRulesetOverrides = .empty
+    public var skillStatus: SkillInstallStatus?
 
     public var backupRoot: URL {
         didSet {
@@ -105,7 +109,8 @@ public final class AppStore {
                 let mcpMat = CrossProviderComparator.buildMCPMatrix(from: scan)
                 let assetMat = CrossProviderComparator.buildAssetMatrix(from: scan)
                 let snaps = ss.listSnapshots(in: root)
-                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps)
+                let skillStat = LLMIntegrationService.skillInstallationStatus(homeDirectory: sc.homeDirectory)
+                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps, skillStat)
             }.value
 
             effectiveRuleset = payload.0
@@ -116,6 +121,7 @@ public final class AppStore {
             mcpMatrix = payload.5
             assetMatrix = payload.6
             snapshots = payload.7
+            skillStatus = payload.8
 
             if selectedToolId == nil {
                 selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
@@ -331,6 +337,36 @@ public final class AppStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - LLM Bridge (MCP & Skill)
+
+    public func registerAIEnvMCP(in tool: ScannedTool, binaryPath: String) async throws {
+        let draft = MCPServerDraft(
+            name: "ai-env",
+            transport: "stdio",
+            command: binaryPath,
+            args: [],
+            url: "",
+            env: [:],
+            disabled: false
+        )
+        try await upsertMCPServer(draft, into: tool)
+    }
+
+    public func installAIEnvSkill(linkClaude: Bool, linkCodex: Bool, linkCursor: Bool) async throws -> SkillInstallResult {
+        let home = scanner.homeDirectory
+        let result = try await Task.detached(priority: .userInitiated) {
+            try LLMIntegrationService.installSkill(
+                homeDirectory: home,
+                linkToClaude: linkClaude,
+                linkToCodex: linkCodex,
+                linkToCursor: linkCursor
+            )
+        }.value
+        await refreshAll()
+        showToast("Installed AIEnv skill to \(result.skillFilePath)")
+        return result
     }
 
     // MARK: - Helpers

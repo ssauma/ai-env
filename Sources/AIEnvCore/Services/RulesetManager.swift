@@ -49,8 +49,8 @@ public final class RulesetManager: Sendable {
     // MARK: - Loading & Merging
 
     public func loadBundledRuleset() throws -> Ruleset {
-        let url = Bundle.module.url(forResource: "builtin-ruleset", withExtension: "json", subdirectory: "rulesets")
-            ?? Bundle.module.url(forResource: "builtin-ruleset", withExtension: "json")
+        let url = CoreResourceBundle.findResourceURL(name: "builtin-ruleset", extension: "json", subdirectory: "rulesets")
+            ?? CoreResourceBundle.findResourceURL(name: "builtin-ruleset", extension: "json")
         guard let url else {
             throw RulesetError.bundledRulesetMissing
         }
