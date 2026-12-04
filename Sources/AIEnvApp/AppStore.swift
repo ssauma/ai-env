@@ -1,0 +1,348 @@
+import AIEnvCore
+import AppKit
+import Foundation
+import Observation
+
+public enum AppSection: String, CaseIterable, Identifiable, Sendable {
+    case overview
+    case compare
+    case tools
+    case backups
+    case rulesets
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview: return "Overview"
+        case .compare: return "Compare"
+        case .tools: return "Tools"
+        case .backups: return "Backups"
+        case .rulesets: return "Rulesets"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .overview: return "square.grid.2x2"
+        case .compare: return "rectangle.split.3x1"
+        case .tools: return "wrench.and.screwdriver"
+        case .backups: return "externaldrive.badge.timemachine"
+        case .rulesets: return "list.bullet.rectangle.portrait"
+        }
+    }
+}
+
+@MainActor
+@Observable
+public final class AppStore {
+    public var selectedSection: AppSection = .overview
+    public var selectedToolId: String?
+
+    public var effectiveRuleset: EffectiveRuleset?
+    public var scanResult: ScanResult?
+    public var settingsMatrix: SettingsComparisonMatrix = .empty
+    public var mcpMatrix: MCPComparisonMatrix = .empty
+    public var assetMatrix: AssetComparisonMatrix = .empty
+    public var snapshots: [SnapshotRecord] = []
+    public var rulesetHistory: [RulesetHistoryEntry] = []
+    public var userOverrides: UserRulesetOverrides = .empty
+
+    public var backupRoot: URL {
+        didSet {
+            UserDefaults.standard.set(backupRoot.path, forKey: Self.backupRootDefaultsKey)
+            reloadSnapshots()
+        }
+    }
+
+    public var isBusy: Bool = false
+    public var toastMessage: String?
+    public var errorMessage: String?
+
+    public var showingQuickBackupSheet: Bool = false
+
+    private static let backupRootDefaultsKey = "AIEnv.backupRootPath"
+
+    public let rulesetManager: RulesetManager
+    public let scanner: ScannerService
+    public let editor: ConfigEditorService
+    public let snapshotService: SnapshotService
+
+    public init(
+        rulesetManager: RulesetManager = RulesetManager(),
+        scanner: ScannerService = ScannerService(),
+        editor: ConfigEditorService = ConfigEditorService(),
+        snapshotService: SnapshotService = SnapshotService()
+    ) {
+        self.rulesetManager = rulesetManager
+        self.scanner = scanner
+        self.editor = editor
+        self.snapshotService = snapshotService
+
+        if let saved = UserDefaults.standard.string(forKey: Self.backupRootDefaultsKey), !saved.isEmpty {
+            self.backupRoot = URL(fileURLWithPath: saved, isDirectory: true)
+        } else {
+            self.backupRoot = SnapshotService.defaultBackupRoot
+        }
+    }
+
+    public func refreshAll() async {
+        isBusy = true
+        defer { isBusy = false }
+
+        let rm = rulesetManager
+        let sc = scanner
+        let ss = snapshotService
+        let root = backupRoot
+
+        do {
+            let payload = try await Task.detached(priority: .userInitiated) {
+                let effective = try rm.loadEffectiveRuleset()
+                let overrides = rm.loadUserOverrides()
+                let history = rm.listHistory()
+                let scan = sc.scan(ruleset: effective)
+                let settingsMat = CrossProviderComparator.buildSettingsMatrix(from: scan)
+                let mcpMat = CrossProviderComparator.buildMCPMatrix(from: scan)
+                let assetMat = CrossProviderComparator.buildAssetMatrix(from: scan)
+                let snaps = ss.listSnapshots(in: root)
+                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps)
+            }.value
+
+            effectiveRuleset = payload.0
+            userOverrides = payload.1
+            rulesetHistory = payload.2
+            scanResult = payload.3
+            settingsMatrix = payload.4
+            mcpMatrix = payload.5
+            assetMatrix = payload.6
+            snapshots = payload.7
+
+            if selectedToolId == nil {
+                selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func reloadSnapshots() {
+        let ss = snapshotService
+        let root = backupRoot
+        Task.detached(priority: .userInitiated) {
+            let list = ss.listSnapshots(in: root)
+            await MainActor.run {
+                self.snapshots = list
+            }
+        }
+    }
+
+    public func openTool(_ toolId: String) {
+        selectedToolId = toolId
+        selectedSection = .tools
+    }
+
+    public func showToast(_ message: String) {
+        toastMessage = message
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if self.toastMessage == message {
+                self.toastMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Config Editing & MCP
+
+    public func saveEditedConfig(text: String, for item: ScannedItem) async throws {
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.save(text: text, to: item)
+        }.value
+        await refreshAll()
+        showToast("Saved \(item.rule.label)")
+    }
+
+    public func upsertMCPServer(_ draft: MCPServerDraft, into tool: ScannedTool) async throws {
+        guard let extractor = tool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(tool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.upsertMCPServer(draft, into: tool, extractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Saved MCP '\(draft.name)' in \(tool.rule.name)")
+    }
+
+    public func deleteMCPServer(named name: String, from tool: ScannedTool) async throws {
+        guard let extractor = tool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(tool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.deleteMCPServer(named: name, from: tool, extractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Removed MCP '\(name)' from \(tool.rule.name)")
+    }
+
+    public func copyMCPServer(_ entry: MCPServerEntry, to targetTool: ScannedTool) async throws {
+        guard let extractor = targetTool.rule.mcpExtractors.first(where: \.writable) else {
+            throw ConfigEditorError.readOnlyExtractor(targetTool.rule.name)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.copyMCPServer(entry, to: targetTool, targetExtractor: extractor)
+        }.value
+        await refreshAll()
+        showToast("Copied '\(entry.name)' to \(targetTool.rule.name)")
+    }
+
+    // MARK: - Snapshots
+
+    public func createSnapshot(label: String, secretMode: SecretMode, toolIds: Set<String>?) async throws -> SnapshotRecord {
+        guard let scanResult else {
+            throw SnapshotError.nothingSelected
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        let ss = snapshotService
+        let root = backupRoot
+        let record = try await Task.detached(priority: .userInitiated) {
+            try ss.createSnapshot(
+                label: label,
+                secretMode: secretMode,
+                toolIds: toolIds,
+                scanResult: scanResult,
+                backupRoot: root
+            )
+        }.value
+
+        snapshots = snapshotService.listSnapshots(in: backupRoot)
+        showToast("Created snapshot '\(record.manifest.label)' (\(record.manifest.entries.count) items)")
+        return record
+    }
+
+    public func restoreSnapshot(
+        _ record: SnapshotRecord,
+        selectedEntryIds: Set<String>,
+        preserveLocalSecrets: Bool
+    ) async throws -> RestoreReport {
+        guard let scanResult else {
+            throw SnapshotError.nothingSelected
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        let ss = snapshotService
+        let root = backupRoot
+        let report = try await Task.detached(priority: .userInitiated) {
+            try ss.restoreSnapshot(
+                record,
+                selectedEntryIds: selectedEntryIds,
+                preserveLocalSecrets: preserveLocalSecrets,
+                backupRoot: root,
+                currentScan: scanResult
+            )
+        }.value
+
+        await refreshAll()
+        showToast("Restored \(report.restoredCount) items (safety backup: \(report.safetySnapshotLabel))")
+        return report
+    }
+
+    public func deleteSnapshot(_ record: SnapshotRecord) {
+        do {
+            try snapshotService.deleteSnapshot(record)
+            snapshots = snapshotService.listSnapshots(in: backupRoot)
+            showToast("Deleted snapshot '\(record.manifest.label)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Rulesets
+
+    public func installRuleset(data: Data, sourceURL: String? = nil) async throws {
+        let rm = rulesetManager
+        let installed = try await Task.detached(priority: .userInitiated) {
+            try rm.installRuleset(data: data, sourceURL: sourceURL)
+        }.value
+        await refreshAll()
+        showToast("Installed ruleset v\(installed.rulesetVersion)")
+    }
+
+    public func rollbackRuleset(to entry: RulesetHistoryEntry) async throws {
+        let rm = rulesetManager
+        let rolled = try await Task.detached(priority: .userInitiated) {
+            try rm.rollback(to: entry)
+        }.value
+        await refreshAll()
+        showToast("Rolled back ruleset to v\(rolled.rulesetVersion)")
+    }
+
+    public func resetRulesetToBundled() async throws {
+        let rm = rulesetManager
+        let bundled = try await Task.detached(priority: .userInitiated) {
+            try rm.resetToBundled()
+        }.value
+        await refreshAll()
+        showToast("Reset to bundled ruleset v\(bundled.rulesetVersion)")
+    }
+
+    public func toggleToolEnabled(toolId: String, enabled: Bool) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        var disabled = Set(overrides.disabledToolIds)
+        if enabled {
+            disabled.remove(toolId)
+        } else {
+            disabled.insert(toolId)
+        }
+        overrides.disabledToolIds = disabled.sorted()
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func addCustomTool(_ tool: ToolRule) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        overrides.customTools.removeAll { $0.id == tool.id }
+        overrides.customTools.append(tool)
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+            showToast("Added custom tool '\(tool.name)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func removeCustomTool(id: String) async {
+        var overrides = rulesetManager.loadUserOverrides()
+        overrides.customTools.removeAll { $0.id == id }
+        do {
+            try rulesetManager.saveUserOverrides(overrides)
+            await refreshAll()
+            showToast("Removed custom tool '\(id)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Helpers
+
+    public func revealInFinder(_ url: URL) {
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let parent = url.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: parent.path) {
+                NSWorkspace.shared.open(parent)
+            }
+        }
+    }
+}

@@ -1,0 +1,1018 @@
+{
+  "schemaVersion": 1,
+  "rulesetVersion": "1.0.0",
+  "updatedAt": "2026-12-04T00:00:00Z",
+  "description": "Default AIEnv declarative ruleset covering 22 CLI agents, IDEs, macOS desktop AI apps, local model runners, and shared agent assets.",
+  "tools": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "provider": "Anthropic",
+      "category": "cliAgent",
+      "symbolName": "terminal.fill",
+      "detectPaths": [
+        "~/.claude",
+        "~/.claude.json"
+      ],
+      "items": [
+        {
+          "id": "settings",
+          "label": "Global Settings",
+          "path": "~/.claude/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "claude-json",
+          "label": "Runtime & MCP Config (~/.claude.json)",
+          "path": "~/.claude.json",
+          "kind": "mcp",
+          "format": "json",
+          "volatileKeys": [
+            "cachedFeatureFlags",
+            "cachedGrowthBookFeatures",
+            "cachedExperimentFeatures",
+            "tipsHistory",
+            "tipsHistoryByCommand",
+            "tipLifetimeShownCounts",
+            "clientDataCacheSlots",
+            "skillUsage",
+            "pluginUsage",
+            "projects",
+            "githubWebConnectionStatusCache",
+            "additionalModelCostsCache",
+            "replBridgePlaceholders",
+            "mcpNeedsAuthNoticed",
+            "claudeAiMcpEverConnected",
+            "seenNotifications",
+            "s1mAccessCache",
+            "overageCreditGrantCache",
+            "passesEligibilityCache",
+            "apiCreditLinkStatusCache",
+            "groveConfigCache",
+            "groveChoiceSeenAt",
+            "metricsStatusCacheByPrincipal",
+            "cachedArtifactRoster",
+            "privacyCheckupCache",
+            "cachedUsageUtilization"
+          ]
+        },
+        {
+          "id": "rules-md",
+          "label": "Global Instructions (CLAUDE.md)",
+          "path": "~/.claude/CLAUDE.md",
+          "kind": "rules",
+          "format": "markdown"
+        },
+        {
+          "id": "rules-dir",
+          "label": "Rules Directory",
+          "path": "~/.claude/rules",
+          "kind": "rules",
+          "format": "directory"
+        },
+        {
+          "id": "skills",
+          "label": "Skills",
+          "path": "~/.claude/skills",
+          "kind": "skills",
+          "format": "directory"
+        },
+        {
+          "id": "agents",
+          "label": "Subagents",
+          "path": "~/.claude/agents",
+          "kind": "agents",
+          "format": "directory"
+        },
+        {
+          "id": "hooks",
+          "label": "Hooks",
+          "path": "~/.claude/hooks",
+          "kind": "hooks",
+          "format": "directory"
+        },
+        {
+          "id": "plugins",
+          "label": "Plugins",
+          "path": "~/.claude/plugins",
+          "kind": "plugins",
+          "format": "directory",
+          "excludePatterns": ["cache", "*.log"]
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "claude-json",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "model", "itemId": "settings", "keyPath": "model" },
+        { "field": "reasoningEffort", "itemId": "settings", "keyPath": "effortLevel" },
+        { "field": "approvalPolicy", "itemId": "settings", "keyPath": "permissions.defaultMode" },
+        { "field": "theme", "itemId": "settings", "keyPath": "theme" },
+        { "field": "language", "itemId": "settings", "keyPath": "language" },
+        { "field": "autoUpdate", "itemId": "claude-json", "keyPath": "autoUpdates" }
+      ],
+      "secretRules": {
+        "sensitiveKeyPatterns": ["oauthAccount*", "*Token*", "*ApiKey*", "*Secret*"],
+        "sensitiveFileKinds": ["auth"]
+      },
+      "notes": "Anthropic Claude Code CLI global settings, MCP servers, hooks, skills, and plugins."
+    },
+    {
+      "id": "claude-desktop",
+      "name": "Claude Desktop",
+      "provider": "Anthropic",
+      "category": "desktop",
+      "symbolName": "macwindow",
+      "detectPaths": [
+        "~/Library/Application Support/Claude/claude_desktop_config.json",
+        "~/Library/Application Support/Claude/config.json",
+        "/Applications/Claude.app"
+      ],
+      "items": [
+        {
+          "id": "mcp-config",
+          "label": "Desktop MCP Config",
+          "path": "~/Library/Application Support/Claude/claude_desktop_config.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "app-config",
+          "label": "Desktop Preferences JSON",
+          "path": "~/Library/Application Support/Claude/config.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "plist",
+          "label": "macOS App Preferences (.plist)",
+          "path": "~/Library/Preferences/com.anthropic.claudefordesktop.plist",
+          "kind": "preferences",
+          "format": "plist",
+          "plistDomain": "com.anthropic.claudefordesktop",
+          "volatileKeys": ["NSNav*", "NSWindow*", "SKPurchase*"]
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-config",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "notes": "Claude Desktop macOS application settings and MCP servers."
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "provider": "OpenAI",
+      "category": "cliAgent",
+      "symbolName": "chevron.left.forwardslash.chevron.right",
+      "detectPaths": [
+        "~/.codex",
+        "~/.codex/config.toml"
+      ],
+      "items": [
+        {
+          "id": "config-toml",
+          "label": "Codex Config (config.toml)",
+          "path": "~/.codex/config.toml",
+          "kind": "settings",
+          "format": "toml",
+          "volatileKeys": ["projects", "tui"]
+        },
+        {
+          "id": "agents-md",
+          "label": "Global Instructions (AGENTS.md)",
+          "path": "~/.codex/AGENTS.md",
+          "kind": "rules",
+          "format": "markdown"
+        },
+        {
+          "id": "hooks-json",
+          "label": "Hooks Config (hooks.json)",
+          "path": "~/.codex/hooks.json",
+          "kind": "hooks",
+          "format": "json"
+        },
+        {
+          "id": "skills",
+          "label": "Skills",
+          "path": "~/.codex/skills",
+          "kind": "skills",
+          "format": "directory",
+          "excludePatterns": [".system"]
+        },
+        {
+          "id": "agents",
+          "label": "Agents",
+          "path": "~/.codex/agents",
+          "kind": "agents",
+          "format": "directory"
+        },
+        {
+          "id": "rules-dir",
+          "label": "Rules",
+          "path": "~/.codex/rules",
+          "kind": "rules",
+          "format": "directory"
+        },
+        {
+          "id": "prompts",
+          "label": "Prompts",
+          "path": "~/.codex/prompts",
+          "kind": "prompts",
+          "format": "directory"
+        },
+        {
+          "id": "auth-json",
+          "label": "Auth Credentials (auth.json)",
+          "path": "~/.codex/auth.json",
+          "kind": "auth",
+          "format": "json",
+          "backupByDefault": false
+        },
+        {
+          "id": "plist",
+          "label": "Codex Desktop Preferences (.plist)",
+          "path": "~/Library/Preferences/com.openai.codex.plist",
+          "kind": "preferences",
+          "format": "plist",
+          "plistDomain": "com.openai.codex",
+          "volatileKeys": ["NSNav*", "NSWindow*", "SU*", "CodexSparkle*"]
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "config-toml",
+          "format": "toml",
+          "keyPath": "mcp_servers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "model", "itemId": "config-toml", "keyPath": "model" },
+        { "field": "reasoningEffort", "itemId": "config-toml", "keyPath": "model_reasoning_effort" },
+        { "field": "approvalPolicy", "itemId": "config-toml", "keyPath": "approval_policy" },
+        { "field": "sandboxMode", "itemId": "config-toml", "keyPath": "sandbox_mode" },
+        { "field": "autoUpdate", "itemId": "plist", "keyPath": "SUAutomaticallyUpdate" }
+      ],
+      "secretRules": {
+        "sensitiveKeyPatterns": ["OPENAI_API_KEY", "*_token", "*_key", "bearer_token*"],
+        "sensitiveFileKinds": ["auth"]
+      },
+      "notes": "OpenAI Codex CLI and Codex Desktop app configuration."
+    },
+    {
+      "id": "chatgpt-desktop",
+      "name": "ChatGPT Desktop",
+      "provider": "OpenAI",
+      "category": "desktop",
+      "symbolName": "bubble.left.and.bubble.right.fill",
+      "detectPaths": [
+        "~/Library/Preferences/com.openai.chat.plist",
+        "/Applications/ChatGPT.app"
+      ],
+      "items": [
+        {
+          "id": "plist",
+          "label": "ChatGPT Preferences (.plist)",
+          "path": "~/Library/Preferences/com.openai.chat.plist",
+          "kind": "preferences",
+          "format": "plist",
+          "plistDomain": "com.openai.chat",
+          "volatileKeys": [
+            "NSWindow*",
+            "NSNav*",
+            "NSToolbar*",
+            "SU*",
+            "SEG*",
+            "NSOSPLastRootDirectory",
+            "NSFullScreen*"
+          ]
+        },
+        {
+          "id": "app-pairing",
+          "label": "App Pairing Extensions",
+          "path": "~/Library/Application Support/com.openai.chat/app_pairing_extensions",
+          "kind": "plugins",
+          "format": "directory"
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "autoUpdate", "itemId": "plist", "keyPath": "SUAutomaticallyUpdate" }
+      ],
+      "notes": "ChatGPT macOS desktop preferences and app pairing extensions (chat histories & telemetry excluded)."
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "provider": "Google",
+      "category": "cliAgent",
+      "symbolName": "sparkles",
+      "detectPaths": [
+        "~/.gemini/settings.json",
+        "~/.gemini/GEMINI.md"
+      ],
+      "items": [
+        {
+          "id": "settings",
+          "label": "Gemini Settings",
+          "path": "~/.gemini/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "gemini-md",
+          "label": "Global Instructions (GEMINI.md)",
+          "path": "~/.gemini/GEMINI.md",
+          "kind": "rules",
+          "format": "markdown"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "settings",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "model", "itemId": "settings", "keyPath": "model.name" },
+        { "field": "theme", "itemId": "settings", "keyPath": "theme" }
+      ],
+      "notes": "Google Gemini CLI global settings and instructions."
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "provider": "Google",
+      "category": "ide",
+      "symbolName": "wand.and.stars",
+      "detectPaths": [
+        "~/.gemini/config/config.json",
+        "~/.gemini/config/mcp_config.json",
+        "/Applications/Antigravity.app"
+      ],
+      "items": [
+        {
+          "id": "config",
+          "label": "Antigravity Config",
+          "path": "~/.gemini/config/config.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "mcp-config",
+          "label": "Antigravity MCP Config",
+          "path": "~/.gemini/config/mcp_config.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "plugins",
+          "label": "Plugins",
+          "path": "~/.gemini/config/plugins",
+          "kind": "plugins",
+          "format": "directory",
+          "excludePatterns": ["node_modules", "cache"]
+        },
+        {
+          "id": "workflows",
+          "label": "Global Workflows",
+          "path": "~/.gemini/antigravity/global_workflows",
+          "kind": "rules",
+          "format": "directory"
+        },
+        {
+          "id": "browser-allowlist",
+          "label": "Browser Allowlist",
+          "path": "~/.gemini/antigravity/browserAllowlist.txt",
+          "kind": "settings",
+          "format": "text"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-config",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "approvalPolicy", "itemId": "config", "keyPath": "userSettings.autoExecutionPolicy" },
+        { "field": "custom", "customLabel": "Artifact Review", "itemId": "config", "keyPath": "userSettings.artifactReviewMode" }
+      ],
+      "notes": "Google Antigravity IDE / CLI configuration, MCP servers, plugins, and global workflows."
+    },
+    {
+      "id": "devin",
+      "name": "Devin",
+      "provider": "Cognition",
+      "category": "ide",
+      "symbolName": "cpu.fill",
+      "detectPaths": [
+        "~/Library/Application Support/Devin/User",
+        "~/.devin",
+        "~/.config/devin",
+        "/Applications/Devin.app"
+      ],
+      "items": [
+        {
+          "id": "user-settings",
+          "label": "Devin User Settings",
+          "path": "~/Library/Application Support/Devin/User/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "chat-models",
+          "label": "Chat Language Models",
+          "path": "~/Library/Application Support/Devin/User/chatLanguageModels.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "keybindings",
+          "label": "Keybindings",
+          "path": "~/Library/Application Support/Devin/User/keybindings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "snippets",
+          "label": "Snippets",
+          "path": "~/Library/Application Support/Devin/User/snippets",
+          "kind": "prompts",
+          "format": "directory"
+        },
+        {
+          "id": "cli-dir",
+          "label": "Devin CLI (~/.devin)",
+          "path": "~/.devin",
+          "kind": "settings",
+          "format": "directory"
+        },
+        {
+          "id": "xdg-dir",
+          "label": "Devin XDG Config (~/.config/devin)",
+          "path": "~/.config/devin",
+          "kind": "settings",
+          "format": "directory"
+        }
+      ],
+      "notes": "Cognition Devin Desktop and CLI user configurations."
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "provider": "Anysphere",
+      "category": "ide",
+      "symbolName": "cursorarrow.rays",
+      "detectPaths": [
+        "~/.cursor",
+        "~/Library/Application Support/Cursor/User/settings.json",
+        "/Applications/Cursor.app"
+      ],
+      "items": [
+        {
+          "id": "mcp-json",
+          "label": "Cursor MCP Config",
+          "path": "~/.cursor/mcp.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "hooks-json",
+          "label": "Cursor Hooks",
+          "path": "~/.cursor/hooks.json",
+          "kind": "hooks",
+          "format": "json"
+        },
+        {
+          "id": "skills",
+          "label": "Skills",
+          "path": "~/.cursor/skills",
+          "kind": "skills",
+          "format": "directory"
+        },
+        {
+          "id": "agents",
+          "label": "Agents",
+          "path": "~/.cursor/agents",
+          "kind": "agents",
+          "format": "directory"
+        },
+        {
+          "id": "user-settings",
+          "label": "Editor Settings (User/settings.json)",
+          "path": "~/Library/Application Support/Cursor/User/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "keybindings",
+          "label": "Keybindings",
+          "path": "~/Library/Application Support/Cursor/User/keybindings.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-json",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "theme", "itemId": "user-settings", "keyPath": "workbench.colorTheme" }
+      ],
+      "notes": "Cursor IDE MCP config, hooks, skills, and editor settings."
+    },
+    {
+      "id": "windsurf",
+      "name": "Windsurf",
+      "provider": "Codeium",
+      "category": "ide",
+      "symbolName": "wind",
+      "detectPaths": [
+        "~/.windsurf",
+        "~/.codeium/windsurf",
+        "~/Library/Application Support/Windsurf/User/settings.json"
+      ],
+      "items": [
+        {
+          "id": "mcp-config",
+          "label": "Windsurf MCP Config",
+          "path": "~/.codeium/windsurf/mcp_config.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "windsurf-dir",
+          "label": "Windsurf Home (~/.windsurf)",
+          "path": "~/.windsurf",
+          "kind": "settings",
+          "format": "directory",
+          "excludePatterns": ["extensions", "Cached*"]
+        },
+        {
+          "id": "user-settings",
+          "label": "Editor Settings (User/settings.json)",
+          "path": "~/Library/Application Support/Windsurf/User/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "keybindings",
+          "label": "Keybindings",
+          "path": "~/Library/Application Support/Windsurf/User/keybindings.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-config",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "theme", "itemId": "user-settings", "keyPath": "workbench.colorTheme" }
+      ]
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "provider": "GitHub",
+      "category": "cliAgent",
+      "symbolName": "chevron.right.circle",
+      "detectPaths": [
+        "~/.copilot",
+        "~/.config/github-copilot"
+      ],
+      "items": [
+        {
+          "id": "copilot-home",
+          "label": "Copilot Home (~/.copilot)",
+          "path": "~/.copilot",
+          "kind": "settings",
+          "format": "directory",
+          "excludePatterns": ["logs", "*.log"]
+        },
+        {
+          "id": "copilot-xdg",
+          "label": "Copilot Config (~/.config/github-copilot)",
+          "path": "~/.config/github-copilot",
+          "kind": "auth",
+          "format": "directory",
+          "backupByDefault": false
+        }
+      ]
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "provider": "AWS",
+      "category": "ide",
+      "symbolName": "k.circle.fill",
+      "detectPaths": [
+        "~/.kiro"
+      ],
+      "items": [
+        {
+          "id": "kiro-home",
+          "label": "Kiro Settings (~/.kiro)",
+          "path": "~/.kiro",
+          "kind": "settings",
+          "format": "directory",
+          "excludePatterns": ["extensions", "Cache*", "*.log"]
+        },
+        {
+          "id": "kiro-mcp",
+          "label": "Kiro MCP Config",
+          "path": "~/.kiro/settings/mcp.json",
+          "kind": "mcp",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "kiro-mcp",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ]
+    },
+    {
+      "id": "roo-code",
+      "name": "Roo Code",
+      "provider": "Roo",
+      "category": "ide",
+      "symbolName": "r.circle",
+      "detectPaths": [
+        "~/.roo"
+      ],
+      "items": [
+        {
+          "id": "roo-home",
+          "label": "Roo Code (~/.roo)",
+          "path": "~/.roo",
+          "kind": "settings",
+          "format": "directory"
+        }
+      ]
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "provider": "Cline",
+      "category": "ide",
+      "symbolName": "c.circle",
+      "detectPaths": [
+        "~/.cline"
+      ],
+      "items": [
+        {
+          "id": "cline-home",
+          "label": "Cline (~/.cline)",
+          "path": "~/.cline",
+          "kind": "settings",
+          "format": "directory"
+        }
+      ]
+    },
+    {
+      "id": "aider",
+      "name": "Aider",
+      "provider": "Aider",
+      "category": "cliAgent",
+      "symbolName": "a.circle",
+      "detectPaths": [
+        "~/.aider.conf.yml",
+        "~/.aider.model.settings.yml",
+        "~/.aider-desk"
+      ],
+      "items": [
+        {
+          "id": "aider-conf",
+          "label": "Aider Config (~/.aider.conf.yml)",
+          "path": "~/.aider.conf.yml",
+          "kind": "settings",
+          "format": "yaml"
+        },
+        {
+          "id": "aider-models",
+          "label": "Model Settings (~/.aider.model.settings.yml)",
+          "path": "~/.aider.model.settings.yml",
+          "kind": "settings",
+          "format": "yaml"
+        },
+        {
+          "id": "aider-desk",
+          "label": "Aider Desk (~/.aider-desk)",
+          "path": "~/.aider-desk",
+          "kind": "settings",
+          "format": "directory"
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "provider": "SST",
+      "category": "cliAgent",
+      "symbolName": "o.circle",
+      "detectPaths": [
+        "~/.config/opencode",
+        "~/.config/opencode/opencode.json"
+      ],
+      "items": [
+        {
+          "id": "opencode-json",
+          "label": "OpenCode Config",
+          "path": "~/.config/opencode/opencode.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "opencode-dir",
+          "label": "OpenCode Directory",
+          "path": "~/.config/opencode",
+          "kind": "settings",
+          "format": "directory"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "opencode-json",
+          "format": "json",
+          "keyPath": "mcp",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "model", "itemId": "opencode-json", "keyPath": "model" },
+        { "field": "theme", "itemId": "opencode-json", "keyPath": "theme" }
+      ]
+    },
+    {
+      "id": "amp",
+      "name": "Amp",
+      "provider": "Sourcegraph",
+      "category": "cliAgent",
+      "symbolName": "bolt.fill",
+      "detectPaths": [
+        "~/.config/amp"
+      ],
+      "items": [
+        {
+          "id": "amp-settings",
+          "label": "Amp Settings",
+          "path": "~/.config/amp/settings.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "amp-settings",
+          "format": "json",
+          "keyPath": "amp.mcpServers",
+          "writable": true
+        }
+      ]
+    },
+    {
+      "id": "continue",
+      "name": "Continue",
+      "provider": "Continue",
+      "category": "ide",
+      "symbolName": "arrow.triangle.2.circlepath",
+      "detectPaths": [
+        "~/.continue"
+      ],
+      "items": [
+        {
+          "id": "config-yaml",
+          "label": "Continue Config (config.yaml)",
+          "path": "~/.continue/config.yaml",
+          "kind": "settings",
+          "format": "yaml"
+        },
+        {
+          "id": "config-json",
+          "label": "Continue Legacy Config (config.json)",
+          "path": "~/.continue/config.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ]
+    },
+    {
+      "id": "zed-ai",
+      "name": "Zed AI",
+      "provider": "Zed Industries",
+      "category": "ide",
+      "symbolName": "z.circle",
+      "detectPaths": [
+        "~/.config/zed/settings.json"
+      ],
+      "items": [
+        {
+          "id": "settings",
+          "label": "Zed Settings",
+          "path": "~/.config/zed/settings.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "settings",
+          "format": "json",
+          "keyPath": "context_servers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "model", "itemId": "settings", "keyPath": "assistant.default_model.model" },
+        { "field": "theme", "itemId": "settings", "keyPath": "theme" }
+      ]
+    },
+    {
+      "id": "vscode-mcp",
+      "name": "VS Code",
+      "provider": "Microsoft",
+      "category": "ide",
+      "symbolName": "curlybraces",
+      "detectPaths": [
+        "~/Library/Application Support/Code/User/mcp.json",
+        "~/Library/Application Support/Code/User/settings.json"
+      ],
+      "items": [
+        {
+          "id": "mcp-json",
+          "label": "VS Code MCP Config",
+          "path": "~/Library/Application Support/Code/User/mcp.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "user-settings",
+          "label": "VS Code Settings",
+          "path": "~/Library/Application Support/Code/User/settings.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-json",
+          "format": "json",
+          "keyPath": "servers",
+          "writable": true
+        }
+      ],
+      "summaryExtractors": [
+        { "field": "theme", "itemId": "user-settings", "keyPath": "workbench.colorTheme" }
+      ]
+    },
+    {
+      "id": "lm-studio",
+      "name": "LM Studio",
+      "provider": "Element Labs",
+      "category": "localModel",
+      "symbolName": "server.rack",
+      "detectPaths": [
+        "~/.lmstudio",
+        "/Applications/LM Studio.app"
+      ],
+      "items": [
+        {
+          "id": "settings",
+          "label": "LM Studio Settings",
+          "path": "~/.lmstudio/settings.json",
+          "kind": "settings",
+          "format": "json"
+        },
+        {
+          "id": "mcp-json",
+          "label": "LM Studio MCP Config",
+          "path": "~/.lmstudio/mcp.json",
+          "kind": "mcp",
+          "format": "json"
+        },
+        {
+          "id": "config-presets",
+          "label": "Config Presets",
+          "path": "~/.lmstudio/config-presets",
+          "kind": "prompts",
+          "format": "directory"
+        },
+        {
+          "id": "credentials",
+          "label": "Credentials",
+          "path": "~/.lmstudio/credentials",
+          "kind": "auth",
+          "format": "directory",
+          "backupByDefault": false
+        },
+        {
+          "id": "plist",
+          "label": "LM Studio Preferences (.plist)",
+          "path": "~/Library/Preferences/ai.elementlabs.lmstudio.plist",
+          "kind": "preferences",
+          "format": "plist",
+          "plistDomain": "ai.elementlabs.lmstudio",
+          "volatileKeys": ["NSWindow*", "NSNav*"]
+        }
+      ],
+      "mcpExtractors": [
+        {
+          "itemId": "mcp-json",
+          "format": "json",
+          "keyPath": "mcpServers",
+          "writable": true
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "provider": "Ollama",
+      "category": "localModel",
+      "symbolName": "shippingbox.fill",
+      "detectPaths": [
+        "~/.ollama",
+        "/Applications/Ollama.app"
+      ],
+      "items": [
+        {
+          "id": "ollama-home",
+          "label": "Ollama Config (~/.ollama)",
+          "path": "~/.ollama",
+          "kind": "settings",
+          "format": "directory",
+          "excludePatterns": ["models", "*.log", "*.pid", "id_ed25519"]
+        },
+        {
+          "id": "plist",
+          "label": "Ollama Desktop Preferences (.plist)",
+          "path": "~/Library/Preferences/com.electron.ollama.plist",
+          "kind": "preferences",
+          "format": "plist",
+          "plistDomain": "com.electron.ollama"
+        }
+      ]
+    },
+    {
+      "id": "shared-agents",
+      "name": "Shared Agents (~/.agents)",
+      "provider": "Cross-Provider",
+      "category": "shared",
+      "symbolName": "square.stack.3d.up.fill",
+      "detectPaths": [
+        "~/.agents"
+      ],
+      "items": [
+        {
+          "id": "skills",
+          "label": "Shared Skills (~/.agents/skills)",
+          "path": "~/.agents/skills",
+          "kind": "skills",
+          "format": "directory"
+        },
+        {
+          "id": "plugins",
+          "label": "Shared Plugins (~/.agents/plugins)",
+          "path": "~/.agents/plugins",
+          "kind": "plugins",
+          "format": "directory"
+        },
+        {
+          "id": "skill-lock",
+          "label": "Skill Lock File (.skill-lock.json)",
+          "path": "~/.agents/.skill-lock.json",
+          "kind": "settings",
+          "format": "json"
+        }
+      ],
+      "notes": "Shared skills and plugins hub symlinked by Claude Code, Codex, Cursor, and other agents."
+    }
+  ]
+}

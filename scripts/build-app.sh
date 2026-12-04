@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+echo "Building AIEnvApp (release)..."
+swift build -c release
+
+BIN_PATH="$(swift build -c release --show-bin-path)"
+EXECUTABLE="$BIN_PATH/AIEnvApp"
+CORE_BUNDLE="$BIN_PATH/AIEnv_AIEnvCore.bundle"
+
+if [[ ! -f "$EXECUTABLE" ]]; then
+  echo "Error: executable not found at $EXECUTABLE" >&2
+  exit 1
+fi
+
+APP_DIR="$ROOT_DIR/build/AIEnv.app"
+CONTENTS_DIR="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+
+rm -rf "$APP_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+cp "$EXECUTABLE" "$MACOS_DIR/AIEnvApp"
+chmod +x "$MACOS_DIR/AIEnvApp"
+
+if [[ -d "$CORE_BUNDLE" ]]; then
+  cp -R "$CORE_BUNDLE" "$RESOURCES_DIR/"
+else
+  echo "Error: resource bundle not found at $CORE_BUNDLE" >&2
+  exit 1
+fi
+
+cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>AIEnvApp</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.ssauma.ai-env</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>AIEnv</string>
+  <key>CFBundleDisplayName</key>
+  <string>AIEnv</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+
+echo "Packaged: $APP_DIR"
+ls -la "$MACOS_DIR" "$RESOURCES_DIR"
+echo "Launch with: open \"$APP_DIR\""
