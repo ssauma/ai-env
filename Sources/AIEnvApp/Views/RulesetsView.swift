@@ -187,9 +187,12 @@ struct RulesetsView: View {
             VStack(spacing: 6) {
                 ForEach(tools) { tool in
                     HStack(spacing: 12) {
-                        Image(systemName: tool.symbolName)
-                            .frame(width: 20)
-                            .foregroundStyle(.secondary)
+                        ToolIconView(
+                            toolId: tool.id,
+                            provider: tool.provider,
+                            fallbackSymbol: tool.symbolName,
+                            size: 20
+                        )
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(tool.name)

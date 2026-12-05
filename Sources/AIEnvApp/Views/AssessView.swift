@@ -21,6 +21,9 @@ struct AssessView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 headerSection
+                if !store.recentChanges.isEmpty {
+                    recentChangesBannerCard
+                }
                 instructionInventoryCard
                 cliAssessorControlCard
                 assessmentResultsSection
@@ -50,6 +53,80 @@ struct AssessView: View {
             Text("Use installed AI CLIs (read-only) to audit security, MCP drift, and optimize CLAUDE.md / AGENTS.md / GEMINI.md.")
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var recentChangesBannerCard: some View {
+        let actionable = store.recentChanges.filter { $0.changeType != .removed }
+        let itemsToAssess = actionable.isEmpty ? store.recentChanges : actionable
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.badge.clock.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Newly Added / Changed Configuration Items (\(store.recentChanges.count))")
+                        .font(.headline)
+                    Text("Run a targeted AI CLI audit on these detected changes to inspect security, conflicts, and redundancies.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Dismiss") {
+                    store.dismissRecentChanges()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    Task {
+                        await store.assessDetectedChanges(itemsToAssess, assessorIds: selectedCLIIds)
+                    }
+                } label: {
+                    if store.isAssessing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Assessing...")
+                        }
+                    } else {
+                        Label("Assess Added/Changed Items", systemImage: "sparkles")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.detectedCLIs.isEmpty || store.isAssessing)
+            }
+
+            VStack(spacing: 6) {
+                ForEach(store.recentChanges.prefix(6)) { change in
+                    HStack(spacing: 8) {
+                        StatusBadge(
+                            text: change.changeType.displayName,
+                            color: change.changeType == .added ? .green : (change.changeType == .modified ? .orange : .red)
+                        )
+                        StatusBadge(text: change.category.displayName, color: .secondary)
+                        Text(change.name)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Text("(\(change.toolName) • \(change.scopeLabel))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if let path = change.path {
+                            Text(path)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.orange.opacity(0.3), lineWidth: 1)
+        )
     }
 
     private var instructionInventoryCard: some View {

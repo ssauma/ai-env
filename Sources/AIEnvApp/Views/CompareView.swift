@@ -139,8 +139,17 @@ struct CompareView: View {
                                     store.openTool(col.id)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Label(col.name, systemImage: col.symbolName)
-                                            .font(.headline)
+                                        HStack(spacing: 6) {
+                                            ToolIconView(
+                                                toolId: col.id,
+                                                provider: col.provider,
+                                                fallbackSymbol: col.symbolName,
+                                                size: 18
+                                            )
+                                            Text(col.name)
+                                                .font(.headline)
+                                                .lineLimit(1)
+                                        }
                                         Text(col.provider)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
@@ -239,8 +248,17 @@ struct CompareView: View {
                                     store.openTool(col.id)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Label(col.name, systemImage: col.symbolName)
-                                            .font(.headline)
+                                        HStack(spacing: 6) {
+                                            ToolIconView(
+                                                toolId: col.id,
+                                                provider: col.provider,
+                                                fallbackSymbol: col.symbolName,
+                                                size: 18
+                                            )
+                                            Text(col.name)
+                                                .font(.headline)
+                                                .lineLimit(1)
+                                        }
                                         Text(col.provider)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)

@@ -115,9 +115,12 @@ struct LLMBridgeView: View {
                         let isRegistered = registeredToolIds.contains(tool.id)
                         let existingEntry = store.scanResult?.mcpServers.first { $0.name == "ai-env" && $0.toolId == tool.id }
                         HStack(spacing: 12) {
-                            Image(systemName: tool.rule.symbolName)
-                                .frame(width: 20)
-                                .foregroundStyle(.blue)
+                            ToolIconView(
+                                toolId: tool.id,
+                                provider: tool.rule.provider,
+                                fallbackSymbol: tool.rule.symbolName,
+                                size: 22
+                            )
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tool.rule.name)
                                     .font(.subheadline.weight(.medium))
