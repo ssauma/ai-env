@@ -41,6 +41,10 @@ else
   exit 1
 fi
 
+if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
+  cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
+
 GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
 GIT_FULL_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo "")"
 REPO_URL="https://github.com/ssauma/ai-env.git"
@@ -64,6 +68,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>AIEnv</string>
   <key>CFBundleDisplayName</key>
   <string>AIEnv</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

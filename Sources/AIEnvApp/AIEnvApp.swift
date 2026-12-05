@@ -7,6 +7,10 @@ final class AIEnvAppDelegate: NSObject, NSApplicationDelegate {
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
         }
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 }

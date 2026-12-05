@@ -40,9 +40,14 @@ done
 TARGET_APP="$ROOT_DIR/build/AIEnv.app"
 if [[ "$INSTALL_TO_APPS" == "true" ]]; then
   echo "Installing to /Applications/AIEnv.app..."
+  osascript -e 'tell application id "io.github.ssauma.ai-env" to quit' >/dev/null 2>&1 || true
+  sleep 0.4
+  pkill -x AIEnvApp >/dev/null 2>&1 || true
   rm -rf "/Applications/AIEnv.app"
   cp -R "$TARGET_APP" "/Applications/AIEnv.app"
   TARGET_APP="/Applications/AIEnv.app"
+  touch "$TARGET_APP"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" >/dev/null 2>&1 || true
 fi
 
 if [[ "$NO_OPEN" == "false" ]]; then
