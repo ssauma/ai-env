@@ -60,16 +60,27 @@ public final class GitHubDiscoverService: Sendable {
             return [repo]
         }
 
-        let queryString = buildSearchQuery(category: category, timeframe: timeframe, searchQuery: trimmed)
+        let queryString = buildSearchQuery(category: category, timeframe: timeframe, searchQuery: trimmed, minStarsOverride: nil)
+        let repos = try await executeRepositorySearch(query: queryString)
+        if !repos.isEmpty || trimmed.isEmpty {
+            return repos
+        }
+
+        // Custom keyword search yielded 0 items with default star threshold -> retry with relaxed stars:>=1
+        let relaxedQuery = buildSearchQuery(category: category, timeframe: timeframe, searchQuery: trimmed, minStarsOverride: 1)
+        return try await executeRepositorySearch(query: relaxedQuery)
+    }
+
+    private func executeRepositorySearch(query: String) async throws -> [TrendingRepository] {
         var components = URLComponents(string: "https://api.github.com/search/repositories")!
         components.queryItems = [
-            URLQueryItem(name: "q", value: queryString),
+            URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "sort", value: "stars"),
             URLQueryItem(name: "order", value: "desc"),
             URLQueryItem(name: "per_page", value: "25")
         ]
         guard let url = components.url else {
-            throw GitHubDiscoverError.invalidRepositoryQuery(queryString)
+            throw GitHubDiscoverError.invalidRepositoryQuery(query)
         }
 
         let data = try await performGitHubGET(url: url)
@@ -117,7 +128,8 @@ public final class GitHubDiscoverService: Sendable {
     private func buildSearchQuery(
         category: TrendCategory,
         timeframe: TrendTimeframe,
-        searchQuery: String
+        searchQuery: String,
+        minStarsOverride: Int?
     ) -> String {
         var clauses: [String] = []
         if !searchQuery.isEmpty {
@@ -135,15 +147,15 @@ public final class GitHubDiscoverService: Sendable {
         case .week:
             let weekAgo = Calendar(identifier: .gregorian).date(byAdding: .day, value: -7, to: now) ?? now
             clauses.append("created:>\(formatter.string(from: weekAgo))")
-            clauses.append("stars:>=5")
+            clauses.append("stars:>=\(minStarsOverride ?? 5)")
         case .month:
             let monthAgo = Calendar(identifier: .gregorian).date(byAdding: .day, value: -30, to: now) ?? now
             clauses.append("created:>\(formatter.string(from: monthAgo))")
-            clauses.append("stars:>=20")
+            clauses.append("stars:>=\(minStarsOverride ?? 20)")
         case .risingActive:
             let recent = Calendar(identifier: .gregorian).date(byAdding: .day, value: -30, to: now) ?? now
             clauses.append("pushed:>\(formatter.string(from: recent))")
-            clauses.append("stars:>=100")
+            clauses.append("stars:>=\(minStarsOverride ?? 100)")
         }
 
         clauses.append("archived:false")
@@ -518,6 +530,12 @@ public final class GitHubDiscoverService: Sendable {
 
         let (data, http) = try await httpFetcher(req)
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 403 {
+                throw GitHubDiscoverError.httpError(
+                    statusCode: 403,
+                    message: "GitHub API rate limit reached. Wait ~30 seconds or sign in with `gh auth login`."
+                )
+            }
             let msg = (try? JSONCodec.parse(data).value(atKeyPath: "message")?.stringValue)
                 ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw GitHubDiscoverError.httpError(statusCode: http.statusCode, message: msg)

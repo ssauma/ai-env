@@ -20,13 +20,13 @@ public enum TrendCategory: String, CaseIterable, Identifiable, Sendable {
     public var searchQualifier: String {
         switch self {
         case .mcpServers:
-            return "(topic:mcp-server OR \"mcp server\" in:name,description,topics)"
+            return "mcp-server in:name,description,topics"
         case .agentSkills:
-            return "(topic:agent-skills OR topic:claude-skills OR \"agent skill\" in:name,description,topics OR \"SKILL.md\" in:readme)"
+            return "\"agent-skills\" OR \"claude-skills\" in:name,description,topics"
         case .aiTools:
-            return "(topic:ai-agent OR topic:coding-assistant OR \"claude code\" OR \"codex cli\" in:description,topics)"
+            return "\"ai-agent\" OR \"coding-agent\" OR \"claude-code\" in:name,description,topics"
         case .allHot:
-            return "(topic:mcp OR topic:mcp-server OR topic:ai-agent OR topic:agent-skills OR \"model context protocol\" in:description)"
+            return "\"mcp\" OR \"ai-agent\" OR \"agent-skills\" OR \"llm\" in:name,description,topics"
         }
     }
 }

@@ -50,7 +50,7 @@ struct DiscoverView: View {
                 Spacer()
 
                 Button {
-                    reload()
+                    reload(forceRefresh: true)
                 } label: {
                     if store.isLoadingTrends {
                         ProgressView().controlSize(.small)
@@ -196,9 +196,14 @@ struct DiscoverView: View {
         )
     }
 
-    private func reload() {
+    private func reload(forceRefresh: Bool = false) {
         Task {
-            await store.loadTrendingRepositories(category: category, timeframe: timeframe, searchQuery: searchQuery)
+            await store.loadTrendingRepositories(
+                category: category,
+                timeframe: timeframe,
+                searchQuery: searchQuery,
+                forceRefresh: forceRefresh
+            )
         }
     }
 

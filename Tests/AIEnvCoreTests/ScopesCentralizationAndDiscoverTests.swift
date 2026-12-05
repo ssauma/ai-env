@@ -465,4 +465,58 @@ final class ScopesCentralizationAndDiscoverTests: XCTestCase {
         XCTAssertEqual(skillRes.installedPaths.count, 1)
         XCTAssertTrue(PathUtilities.inspectSymlink(at: home.appendingPathComponent(".claude/skills/cool-new-skill")).isSymlink)
     }
+
+    func testTrendCategoryQueriesAvoidParenthesesAndCustomSearchRelaxesStarThreshold() async throws {
+        for category in TrendCategory.allCases {
+            let qualifier = category.searchQualifier
+            XCTAssertFalse(qualifier.contains("("), "\(category) qualifier must not use parentheses")
+            XCTAssertFalse(qualifier.contains(")"), "\(category) qualifier must not use parentheses")
+            let topicOccurrences = qualifier.components(separatedBy: "topic:").count - 1
+            XCTAssertLessThanOrEqual(topicOccurrences, 1, "\(category) qualifier must not combine multiple topic: clauses")
+        }
+
+        // Verify custom keyword search falls back from default stars threshold to stars:>=1 when 0 results return first
+        final class QueryCapture: @unchecked Sendable {
+            var queries: [String] = []
+        }
+        let capture = QueryCapture()
+
+        let mockFetcher: HTTPDataFetcher = { request in
+            let url = request.url!
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let q = comps?.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+            capture.queries.append(q)
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+
+            if q.contains("stars:>=20") {
+                return (Data(#"{"total_count":0,"items":[]}"#.utf8), resp)
+            }
+            let payload = """
+            {
+              "total_count": 1,
+              "items": [
+                {
+                  "id": 99,
+                  "full_name": "acme/niche-tool",
+                  "name": "niche-tool",
+                  "owner": { "login": "acme" },
+                  "description": "Niche tool",
+                  "html_url": "https://github.com/acme/niche-tool",
+                  "clone_url": "https://github.com/acme/niche-tool.git",
+                  "stargazers_count": 3,
+                  "forks_count": 0
+                }
+              ]
+            }
+            """
+            return (Data(payload.utf8), resp)
+        }
+
+        let discover = GitHubDiscoverService(httpFetcher: mockFetcher)
+        let results = try await discover.fetchTrending(category: .agentSkills, timeframe: .month, searchQuery: "niche-tool")
+        XCTAssertEqual(capture.queries.count, 2)
+        XCTAssertTrue(capture.queries[0].contains("stars:>=20"))
+        XCTAssertTrue(capture.queries[1].contains("stars:>=1"))
+        XCTAssertEqual(results.first?.fullName, "acme/niche-tool")
+    }
 }

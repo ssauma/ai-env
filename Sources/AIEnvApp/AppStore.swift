@@ -127,6 +127,8 @@ public final class AppStore {
 
     private var baselineFingerprint: EnvironmentFingerprint?
     private let fileWatcher = ConfigFileWatcher()
+    private var trendCache: [String: (fetchedAt: Date, repos: [TrendingRepository])] = [:]
+    private var trendRequestToken: Int = 0
 
     public static let showMenuBarIconDefaultsKey = "AIEnv.showMenuBarIcon"
     public static let hideDockWhenClosedDefaultsKey = "AIEnv.hideDockWhenClosed"
@@ -994,18 +996,39 @@ public final class AppStore {
     public func loadTrendingRepositories(
         category: TrendCategory,
         timeframe: TrendTimeframe,
-        searchQuery: String
+        searchQuery: String,
+        forceRefresh: Bool = false
     ) async {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheKey = "\(category.rawValue)|\(timeframe.rawValue)|\(trimmedQuery)"
+
+        trendRequestToken += 1
+        let requestToken = trendRequestToken
+
+        if !forceRefresh,
+           let cached = trendCache[cacheKey],
+           Date().timeIntervalSince(cached.fetchedAt) < 300 {
+            trendingRepos = cached.repos
+            trendErrorMessage = nil
+            isLoadingTrends = false
+            return
+        }
+
         isLoadingTrends = true
         trendErrorMessage = nil
-        defer { isLoadingTrends = false }
+        trendingRepos = []
 
         let ds = discoverService
         do {
-            let repos = try await ds.fetchTrending(category: category, timeframe: timeframe, searchQuery: searchQuery)
+            let repos = try await ds.fetchTrending(category: category, timeframe: timeframe, searchQuery: trimmedQuery)
+            guard requestToken == trendRequestToken else { return }
+            trendCache[cacheKey] = (Date(), repos)
             trendingRepos = repos
+            isLoadingTrends = false
         } catch {
+            guard requestToken == trendRequestToken else { return }
             trendErrorMessage = error.localizedDescription
+            isLoadingTrends = false
         }
     }
 
