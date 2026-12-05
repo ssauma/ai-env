@@ -22,6 +22,7 @@ struct AIEnvApp: App {
                 .frame(minWidth: 1120, minHeight: 740)
                 .task {
                     await store.refreshAll()
+                    await store.checkForAppUpdates(silent: true)
                 }
         }
         .defaultSize(width: 1320, height: 840)
@@ -37,6 +38,14 @@ struct AIEnvApp: App {
                     store.showingQuickBackupSheet = true
                 }
                 .keyboardShortcut("b", modifiers: .command)
+
+                Divider()
+
+                Button("Check for Updates...") {
+                    store.showingUpdateSheet = true
+                    Task { await store.checkForAppUpdates(silent: true) }
+                }
+                .keyboardShortcut("u", modifiers: .command)
             }
         }
     }

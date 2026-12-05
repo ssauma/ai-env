@@ -48,7 +48,8 @@ struct ContentView: View {
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
+                let info = store.updateService.currentInstalledInfo()
+                VStack(alignment: .leading, spacing: 6) {
                     Divider()
                     HStack {
                         Text("Ruleset v\(store.effectiveRuleset?.activeVersion ?? "-")")
@@ -61,9 +62,26 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    HStack(spacing: 6) {
+                        Text("v\(info.version) (\(info.shortCommit))")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            store.showingUpdateSheet = true
+                        } label: {
+                            if case .updateAvailable = store.updateCheckResult?.state {
+                                StatusBadge(text: "Update Available", color: .green)
+                            } else {
+                                Label("Updates", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.caption2)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 .background(.ultraThinMaterial)
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 245, max: 300)
@@ -135,6 +153,9 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
         .sheet(isPresented: $store.showingQuickBackupSheet) {
             CreateSnapshotSheet(store: store)
+        }
+        .sheet(isPresented: $store.showingUpdateSheet) {
+            AppUpdateSheet(store: store)
         }
         .alert("Error", isPresented: Binding(
             get: { store.errorMessage != nil },

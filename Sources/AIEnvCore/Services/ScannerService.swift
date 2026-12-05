@@ -47,8 +47,10 @@ public final class ScannerService: Sendable {
                 let toolNames = entries.map(\.toolName).sorted().joined(separator: ", ")
                 diagnostics.append(DiagnosticIssue(
                     severity: .info,
+                    kind: .mcpDrift,
                     toolId: entries[0].toolId,
                     toolName: "Cross-Provider MCP",
+                    mcpServerName: name,
                     title: "MCP config drift: \(name)",
                     detail: "Server '\(name)' differs across \(toolNames)."
                 ))
@@ -82,8 +84,11 @@ public final class ScannerService: Sendable {
         if symlinkInfo.isSymlink && symlinkInfo.isBroken {
             diagnostics.append(DiagnosticIssue(
                 severity: .warning,
+                kind: .brokenSymlink,
                 toolId: tool.id,
                 toolName: tool.name,
+                itemId: rule.id,
+                symlinkTarget: symlinkInfo.target,
                 title: "Broken symlink: \(rule.label)",
                 detail: "Target '\(symlinkInfo.target ?? "unknown")' does not exist.",
                 path: rule.path
@@ -156,7 +161,7 @@ public final class ScannerService: Sendable {
                 let data = try Data(contentsOf: url)
                 switch rule.format {
                 case .json:
-                    parsedValue = try JSONCodec.parse(data)
+                    parsedValue = try JSONCodec.parse(data, allowJSONC: tool.category == .ide)
                 case .toml:
                     parsedValue = try TOMLCodec.parse(data)
                 case .plist:
@@ -168,8 +173,10 @@ public final class ScannerService: Sendable {
                 parseError = error.localizedDescription
                 diagnostics.append(DiagnosticIssue(
                     severity: .error,
+                    kind: .parseError,
                     toolId: tool.id,
                     toolName: tool.name,
+                    itemId: rule.id,
                     title: "Parse error in \(rule.label)",
                     detail: error.localizedDescription,
                     path: rule.path
@@ -179,8 +186,10 @@ public final class ScannerService: Sendable {
             parseError = "File is not readable (check macOS permissions)"
             diagnostics.append(DiagnosticIssue(
                 severity: .warning,
+                kind: .unreadable,
                 toolId: tool.id,
                 toolName: tool.name,
+                itemId: rule.id,
                 title: "Unreadable file: \(rule.label)",
                 detail: "macOS denied read access to \(rule.path).",
                 path: rule.path
@@ -228,8 +237,10 @@ public final class ScannerService: Sendable {
             if symlink.isSymlink && symlink.isBroken {
                 diagnostics.append(DiagnosticIssue(
                     severity: .warning,
+                    kind: .brokenSymlink,
                     toolId: tool.id,
                     toolName: tool.name,
+                    symlinkTarget: symlink.target,
                     title: "Broken symlink in \(itemPath)",
                     detail: "\(name) -> \(symlink.target ?? "unknown")",
                     path: "\(itemPath)/\(name)"

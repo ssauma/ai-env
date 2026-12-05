@@ -265,16 +265,128 @@ public enum ConfigCodecError: Error, LocalizedError, Sendable {
 
 /// JSON parser, encoder, and validator.
 public enum JSONCodec {
-    public static func parse(_ data: Data) throws -> ConfigValue {
+    public static func parse(_ data: Data, allowJSONC: Bool = false) throws -> ConfigValue {
+        if allowJSONC, let text = String(data: data, encoding: .utf8) {
+            return try parse(text, allowJSONC: true)
+        }
         let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         return ConfigValue.fromFoundation(obj)
     }
 
-    public static func parse(_ text: String) throws -> ConfigValue {
-        guard let data = text.data(using: .utf8) else {
+    public static func parse(_ text: String, allowJSONC: Bool = false) throws -> ConfigValue {
+        let source = allowJSONC ? stripJSONC(text) : text
+        guard let data = source.data(using: .utf8) else {
             throw ConfigCodecError.invalidUTF8
         }
-        return try parse(data)
+        let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        return ConfigValue.fromFoundation(obj)
+    }
+
+    /// Strips `//` line comments, `/* */` block comments, and trailing commas outside string literals.
+    public static func stripJSONC(_ text: String) -> String {
+        let chars = Array(text)
+        var stripped: [Character] = []
+        stripped.reserveCapacity(chars.count)
+
+        var i = 0
+        var inString = false
+        var escaped = false
+
+        while i < chars.count {
+            let ch = chars[i]
+            if inString {
+                stripped.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                i += 1
+                continue
+            }
+
+            if ch == "\"" {
+                inString = true
+                stripped.append(ch)
+                i += 1
+                continue
+            }
+
+            if ch == "/" && i + 1 < chars.count {
+                let next = chars[i + 1]
+                if next == "/" {
+                    i += 2
+                    while i < chars.count && chars[i] != "\n" && chars[i] != "\r" {
+                        i += 1
+                    }
+                    continue
+                } else if next == "*" {
+                    i += 2
+                    while i < chars.count {
+                        if chars[i] == "*" && i + 1 < chars.count && chars[i + 1] == "/" {
+                            i += 2
+                            break
+                        }
+                        if chars[i] == "\n" {
+                            stripped.append("\n")
+                        }
+                        i += 1
+                    }
+                    continue
+                }
+            }
+
+            stripped.append(ch)
+            i += 1
+        }
+
+        // Second pass: remove trailing commas before '}' or ']' outside strings
+        var out: [Character] = []
+        out.reserveCapacity(stripped.count)
+        inString = false
+        escaped = false
+        i = 0
+
+        while i < stripped.count {
+            let ch = stripped[i]
+            if inString {
+                out.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                i += 1
+                continue
+            }
+
+            if ch == "\"" {
+                inString = true
+                out.append(ch)
+                i += 1
+                continue
+            }
+
+            if ch == "," {
+                var j = i + 1
+                while j < stripped.count && (stripped[j] == " " || stripped[j] == "\t" || stripped[j] == "\n" || stripped[j] == "\r") {
+                    j += 1
+                }
+                if j < stripped.count && (stripped[j] == "}" || stripped[j] == "]") {
+                    i += 1
+                    continue
+                }
+            }
+
+            out.append(ch)
+            i += 1
+        }
+
+        return String(out)
     }
 
     public static func encode(_ value: ConfigValue, prettyPrinted: Bool = true) throws -> Data {

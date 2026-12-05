@@ -165,11 +165,23 @@ public enum DiagnosticSeverity: String, Sendable, Equatable {
     case info
 }
 
+public enum DiagnosticKind: String, Sendable, Equatable {
+    case brokenSymlink
+    case parseError
+    case mcpDrift
+    case unreadable
+    case other
+}
+
 public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
     public let id: String
     public let severity: DiagnosticSeverity
+    public let kind: DiagnosticKind
     public let toolId: String
     public let toolName: String
+    public let itemId: String?
+    public let mcpServerName: String?
+    public let symlinkTarget: String?
     public let title: String
     public let detail: String
     public let path: String?
@@ -177,16 +189,24 @@ public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
     public init(
         id: String = UUID().uuidString,
         severity: DiagnosticSeverity,
+        kind: DiagnosticKind = .other,
         toolId: String,
         toolName: String,
+        itemId: String? = nil,
+        mcpServerName: String? = nil,
+        symlinkTarget: String? = nil,
         title: String,
         detail: String,
         path: String? = nil
     ) {
         self.id = id
         self.severity = severity
+        self.kind = kind
         self.toolId = toolId
         self.toolName = toolName
+        self.itemId = itemId
+        self.mcpServerName = mcpServerName
+        self.symlinkTarget = symlinkTarget
         self.title = title
         self.detail = detail
         self.path = path
