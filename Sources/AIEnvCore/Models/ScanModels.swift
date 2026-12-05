@@ -165,12 +165,32 @@ public enum DiagnosticSeverity: String, Sendable, Equatable {
     case info
 }
 
-public enum DiagnosticKind: String, Sendable, Equatable {
+public enum DiagnosticKind: String, Sendable, Equatable, Hashable {
     case brokenSymlink
     case parseError
     case mcpDrift
+    case brokenMCPCommand
+    case brokenHookCommand
+    case staleProjectEntry
+    case scopeConflict
+    case duplicateAssetCopy
     case unreadable
     case other
+
+    public var displayName: String {
+        switch self {
+        case .brokenSymlink: return "Broken Symlink"
+        case .parseError: return "Syntax / Parse Error"
+        case .mcpDrift: return "MCP Drift"
+        case .brokenMCPCommand: return "Broken MCP"
+        case .brokenHookCommand: return "Broken Hook"
+        case .staleProjectEntry: return "Stale Project"
+        case .scopeConflict: return "Scope Conflict"
+        case .duplicateAssetCopy: return "Duplicate Asset"
+        case .unreadable: return "Permission"
+        case .other: return "Diagnostic"
+        }
+    }
 }
 
 public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
@@ -182,6 +202,9 @@ public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
     public let itemId: String?
     public let mcpServerName: String?
     public let symlinkTarget: String?
+    public let scopeLabel: String?
+    public let projectPath: String?
+    public let assetName: String?
     public let title: String
     public let detail: String
     public let path: String?
@@ -195,6 +218,9 @@ public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
         itemId: String? = nil,
         mcpServerName: String? = nil,
         symlinkTarget: String? = nil,
+        scopeLabel: String? = nil,
+        projectPath: String? = nil,
+        assetName: String? = nil,
         title: String,
         detail: String,
         path: String? = nil
@@ -207,6 +233,9 @@ public struct DiagnosticIssue: Identifiable, Sendable, Equatable {
         self.itemId = itemId
         self.mcpServerName = mcpServerName
         self.symlinkTarget = symlinkTarget
+        self.scopeLabel = scopeLabel
+        self.projectPath = projectPath
+        self.assetName = assetName
         self.title = title
         self.detail = detail
         self.path = path

@@ -239,8 +239,8 @@ public final class ConfigEditorService: Sendable {
             } else {
                 existing = .object([:])
             }
-            let fullKeyPath = "\(extractor.keyPath).\(trimmedName)"
-            let updated = existing.setting(serverObject, atKeyPath: fullKeyPath)
+            let pathSegments = extractor.keyPath.split(separator: ".").map(String.init) + [trimmedName]
+            let updated = existing.setting(serverObject, atPathSegments: pathSegments)
             let outData = try JSONCodec.encode(updated, prettyPrinted: true)
             try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
 
@@ -316,6 +316,172 @@ public final class ConfigEditorService: Sendable {
     ) throws {
         let draft = MCPServerDraft(from: source)
         try upsertMCPServer(draft, into: targetTool, extractor: targetExtractor, editBackupDir: editBackupDir)
+    }
+
+    // MARK: - Project Cleanup & Cross-Provider Settings Sync
+
+    public func removeProjectEntry(
+        projectPath: String,
+        from tool: ScannedTool,
+        editBackupDir: URL? = nil
+    ) throws {
+        let backupDir = editBackupDir ?? defaultEditBackupDirectory
+        if tool.id == "claude-code", let item = tool.item(withId: "claude-json"), FileManager.default.fileExists(atPath: item.resolvedURL.path) {
+            try createPreEditBackup(of: item.resolvedURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
+            let data = try Data(contentsOf: item.resolvedURL)
+            let existing = try JSONCodec.parse(data)
+            let updated = existing.removing(atPathSegments: ["projects", projectPath])
+            let outData = try JSONCodec.encode(updated, prettyPrinted: true)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+        } else if tool.id == "codex", let item = tool.item(withId: "config-toml"), FileManager.default.fileExists(atPath: item.resolvedURL.path) {
+            try createPreEditBackup(of: item.resolvedURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
+            let existingText = try String(contentsOf: item.resolvedURL, encoding: .utf8)
+            let updatedText = try TOMLSectionEditor.removeTableSection(in: existingText, tablePath: ["projects", projectPath])
+            guard let outData = updatedText.data(using: .utf8) else {
+                throw ConfigCodecError.invalidUTF8
+            }
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+        } else {
+            throw ConfigEditorError.missingTargetItem("projects[\(projectPath)] in \(tool.rule.name)")
+        }
+    }
+
+    public func setSummaryValue(
+        _ value: ConfigValue,
+        for field: SummaryField,
+        in tool: ScannedTool,
+        editBackupDir: URL? = nil
+    ) throws {
+        guard let extractor = tool.rule.summaryExtractors.first(where: { $0.field == field }),
+              let item = tool.item(withId: extractor.itemId) else {
+            throw ConfigEditorError.missingTargetItem("\(field.rawValue) in \(tool.rule.name)")
+        }
+
+        let backupDir = editBackupDir ?? defaultEditBackupDirectory
+        try createPreEditBackup(of: item.resolvedURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
+
+        switch item.rule.format {
+        case .json:
+            let existing: ConfigValue
+            if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
+                let data = try Data(contentsOf: item.resolvedURL)
+                existing = try JSONCodec.parse(data, allowJSONC: tool.rule.category == .ide)
+            } else {
+                existing = .object([:])
+            }
+            let segments = extractor.keyPath.split(separator: ".").map(String.init)
+            let updated = existing.setting(value, atPathSegments: segments)
+            let outData = try JSONCodec.encode(updated, prettyPrinted: true)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+
+        case .toml:
+            let existingText = FileManager.default.fileExists(atPath: item.resolvedURL.path)
+                ? try String(contentsOf: item.resolvedURL, encoding: .utf8)
+                : ""
+            let segments = extractor.keyPath.split(separator: ".").map(String.init)
+            let updatedText: String
+            if segments.count == 1 {
+                updatedText = try TOMLSectionEditor.setTopLevelValue(in: existingText, key: segments[0], value: value)
+            } else {
+                let parsed = try TOMLCodec.parse(existingText)
+                let updated = parsed.setting(value, atPathSegments: segments)
+                guard let dict = updated.objectValue else {
+                    throw ConfigEditorError.invalidSyntax("Expected TOML object")
+                }
+                let tablePath = Array(segments.dropLast())
+                let leafKey = segments.last!
+                let tableValues = (parsed.value(atPathSegments: tablePath)?.objectValue ?? [:]).merging([leafKey: value]) { _, new in new }
+                _ = dict
+                updatedText = try TOMLSectionEditor.upsertTableSection(in: existingText, tablePath: tablePath, values: tableValues)
+            }
+            guard let outData = updatedText.data(using: .utf8) else {
+                throw ConfigCodecError.invalidUTF8
+            }
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+
+        case .plist:
+            let existing: ConfigValue
+            if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
+                let data = try Data(contentsOf: item.resolvedURL)
+                existing = try PlistCodec.parse(data)
+            } else {
+                existing = .object([:])
+            }
+            let updated = existing.setting(value, atKeyPath: extractor.keyPath)
+            let outData = try PlistCodec.encodeBinary(updated)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, plistDomain: item.rule.plistDomain)
+
+        default:
+            throw ConfigEditorError.unsupportedMCPFormat(item.rule.format)
+        }
+    }
+
+    @discardableResult
+    public func syncGlobalInstructions(
+        from sourceTool: ScannedTool,
+        to targetTools: [ScannedTool],
+        useSymlink: Bool,
+        homeDirectory: URL,
+        editBackupDir: URL? = nil
+    ) throws -> Int {
+        guard let sourceItem = sourceTool.items.first(where: { $0.rule.kind == .rules && $0.rule.format == .markdown && $0.exists }) else {
+            throw ConfigEditorError.missingTargetItem("Global instructions in \(sourceTool.rule.name)")
+        }
+        let sourceText = try String(contentsOf: sourceItem.resolvedURL, encoding: .utf8)
+        let backupDir = editBackupDir ?? defaultEditBackupDirectory
+        let fm = FileManager.default
+
+        if !useSymlink {
+            var count = 0
+            for target in targetTools where target.id != sourceTool.id {
+                guard let targetItem = target.items.first(where: { $0.rule.kind == .rules && $0.rule.format == .markdown }) else {
+                    continue
+                }
+                try save(text: sourceText, to: targetItem, editBackupDir: backupDir)
+                count += 1
+            }
+            return count
+        }
+
+        // Canonical file at ~/.agents/INSTRUCTIONS.md
+        let agentsDir = homeDirectory.appendingPathComponent(".agents", isDirectory: true)
+        try fm.createDirectory(at: agentsDir, withIntermediateDirectories: true)
+        let canonicalURL = agentsDir.appendingPathComponent("INSTRUCTIONS.md")
+        if fm.fileExists(atPath: canonicalURL.path) {
+            try createPreEditBackup(of: canonicalURL, toolId: "shared-agents", itemId: "instructions", backupDir: backupDir)
+        }
+        guard let utf8 = sourceText.data(using: .utf8) else {
+            throw ConfigCodecError.invalidUTF8
+        }
+        try PathUtilities.atomicWrite(data: utf8, to: canonicalURL)
+
+        var count = 0
+        for tool in ([sourceTool] + targetTools) {
+            guard let item = tool.items.first(where: { $0.rule.kind == .rules && $0.rule.format == .markdown }) else {
+                continue
+            }
+            let targetURL = item.resolvedURL
+            if targetURL.standardizedFileURL.path == canonicalURL.standardizedFileURL.path {
+                continue
+            }
+            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if PathUtilities.entryExists(at: targetURL) {
+                let sym = PathUtilities.inspectSymlink(at: targetURL)
+                if !sym.isSymlink {
+                    try createPreEditBackup(of: targetURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
+                }
+                try fm.removeItem(at: targetURL)
+            }
+            let destPath: String
+            if targetURL.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path == homeDirectory.standardizedFileURL.path {
+                destPath = "../.agents/INSTRUCTIONS.md"
+            } else {
+                destPath = canonicalURL.standardizedFileURL.path
+            }
+            try fm.createSymbolicLink(atPath: targetURL.path, withDestinationPath: destPath)
+            count += 1
+        }
+        return count
     }
 
     private func createPreEditBackup(of url: URL, toolId: String, itemId: String, backupDir: URL) throws {

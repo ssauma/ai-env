@@ -32,22 +32,39 @@ struct OverviewView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                store.selectedSection = .compare
-            } label: {
-                Label("Compare Providers", systemImage: "rectangle.split.3x1")
+            HStack(spacing: 10) {
+                Button {
+                    store.selectedSection = .scopes
+                } label: {
+                    Label("Scopes & Cleanup", systemImage: "square.stack.3d.up")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    store.selectedSection = .discover
+                } label: {
+                    Label("Discover Trends", systemImage: "flame")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    store.selectedSection = .compare
+                } label: {
+                    Label("Compare Providers", systemImage: "rectangle.split.3x1")
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.bordered)
         }
     }
 
     private var kpiCardsSection: some View {
         let detectedCount = scan?.installedTools.count ?? 0
         let totalRulesetCount = scan?.tools.count ?? 0
-        let mcpCount = scan?.mcpServers.count ?? 0
-        let mcpUniqueCount = Set(scan?.mcpServers.map(\.name) ?? []).count
-        let assetCount = scan?.totalSkillAndRuleEntries ?? 0
-        let issueCount = scan?.diagnostics.count ?? 0
+        let mcpCount = (scan?.mcpServers.count ?? 0) + store.projectScopeResult.totalProjectMCPs
+        let mcpUniqueCount = Set((scan?.mcpServers.map(\.name) ?? []) + store.projectScopeResult.projects.flatMap(\.mcpServers).map(\.name)).count
+        let dupCount = store.centralizationReport.identicalDuplicateCount + store.centralizationReport.divergedDuplicateCount
+        let projectCount = store.projectScopeResult.activeProjects.count
+        let issueCount = store.allDiagnostics.count
         let latestSnap = store.snapshots.first
 
         return LazyVGrid(columns: [
@@ -60,7 +77,7 @@ struct OverviewView: View {
             KPICard(
                 title: "Detected Tools",
                 value: "\(detectedCount) / \(totalRulesetCount)",
-                subtitle: "Active in ruleset",
+                subtitle: "\(projectCount) project(s) scanned",
                 symbol: "cpu",
                 tint: .blue
             )
@@ -69,28 +86,29 @@ struct OverviewView: View {
             KPICard(
                 title: "MCP Servers",
                 value: "\(mcpUniqueCount)",
-                subtitle: "\(mcpCount) registrations",
+                subtitle: "\(mcpCount) User + Project",
                 symbol: "point.3.connected.trianglepath.dotted",
                 tint: .purple
             )
             .onTapGesture { store.selectedSection = .compare }
 
             KPICard(
-                title: "Skills & Rules",
-                value: "\(assetCount)",
-                subtitle: "Across local & ~/.agents",
-                symbol: "doc.text.magnifyingglass",
-                tint: .teal
+                title: "Skill Duplicates",
+                value: "\(dupCount)",
+                subtitle: dupCount == 0 ? "All centralized" : "Ready to centralize",
+                symbol: "square.stack.3d.down.right",
+                tint: dupCount == 0 ? .teal : .orange
             )
-            .onTapGesture { store.selectedSection = .compare }
+            .onTapGesture { store.selectedSection = .scopes }
 
             KPICard(
                 title: "Diagnostics",
                 value: "\(issueCount)",
-                subtitle: issueCount == 0 ? "All healthy" : "Items need attention",
+                subtitle: issueCount == 0 ? "All healthy" : "User & Project issues",
                 symbol: issueCount == 0 ? "checkmark.shield" : "exclamationmark.triangle",
                 tint: issueCount == 0 ? .green : .orange
             )
+            .onTapGesture { store.selectedSection = .scopes }
 
             KPICard(
                 title: "Backups",
@@ -105,11 +123,22 @@ struct OverviewView: View {
 
     @ViewBuilder
     private var diagnosticsSection: some View {
+        let diagnostics = store.allDiagnostics
         VStack(alignment: .leading, spacing: 12) {
-            Text("Health & Drift Diagnostics")
-                .font(.title3.weight(.semibold))
+            HStack {
+                Text("Health, Drift & Cleanup Diagnostics")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                if !diagnostics.isEmpty {
+                    Button("Open Cleanup Center") {
+                        store.selectedSection = .scopes
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
 
-            if let diagnostics = scan?.diagnostics, !diagnostics.isEmpty {
+            if !diagnostics.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(diagnostics) { issue in
                         HStack(alignment: .top, spacing: 12) {
@@ -122,6 +151,11 @@ struct OverviewView: View {
                                 HStack(spacing: 8) {
                                     Text(issue.title)
                                         .font(.headline)
+                                    Text(issue.scopeLabel ?? "User")
+                                        .font(.caption)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background((issue.projectPath == nil ? Color.blue : Color.orange).opacity(0.16), in: Capsule())
                                     Text(issue.toolName)
                                         .font(.caption)
                                         .padding(.horizontal, 6)
@@ -148,6 +182,8 @@ struct OverviewView: View {
                                 Button("Inspect") {
                                     if issue.toolName == "Cross-Provider MCP" {
                                         store.selectedSection = .compare
+                                    } else if issue.projectPath != nil {
+                                        store.selectedSection = .scopes
                                     } else {
                                         store.openTool(issue.toolId)
                                     }
@@ -168,7 +204,7 @@ struct OverviewView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
-                    Text("No syntax errors, broken symlinks, or MCP drift detected.")
+                    Text("No syntax errors, broken symlinks, broken MCPs, stale project entries, or drift detected.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(14)

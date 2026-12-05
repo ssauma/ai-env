@@ -5,7 +5,9 @@ import Observation
 
 public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     case overview
+    case scopes
     case compare
+    case discover
     case assess
     case tools
     case backups
@@ -17,7 +19,9 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .overview: return "Overview"
+        case .scopes: return "Scopes & Cleanup"
         case .compare: return "Compare"
+        case .discover: return "Discover"
         case .assess: return "Assess"
         case .tools: return "Tools"
         case .backups: return "Backups"
@@ -29,7 +33,9 @@ public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     public var systemImage: String {
         switch self {
         case .overview: return "square.grid.2x2"
+        case .scopes: return "square.stack.3d.up"
         case .compare: return "rectangle.split.3x1"
+        case .discover: return "flame"
         case .assess: return "sparkles.rectangle.stack"
         case .tools: return "wrench.and.screwdriver"
         case .backups: return "externaldrive.badge.timemachine"
@@ -47,6 +53,8 @@ public final class AppStore {
 
     public var effectiveRuleset: EffectiveRuleset?
     public var scanResult: ScanResult?
+    public var projectScopeResult: ProjectScopeScanResult = .empty
+    public var centralizationReport: CentralizationReport = .empty
     public var settingsMatrix: SettingsComparisonMatrix = .empty
     public var mcpMatrix: MCPComparisonMatrix = .empty
     public var assetMatrix: AssetComparisonMatrix = .empty
@@ -58,6 +66,16 @@ public final class AppStore {
     public var instructionInventory: InstructionInventory = .empty
     public var assessmentRuns: [AssessmentRun] = []
     public var isAssessing: Bool = false
+
+    public var trendingRepos: [TrendingRepository] = []
+    public var isLoadingTrends: Bool = false
+    public var trendErrorMessage: String?
+
+    public var workspaceRoots: [String] = [] {
+        didSet {
+            UserDefaults.standard.set(workspaceRoots, forKey: Self.workspaceRootsDefaultsKey)
+        }
+    }
 
     public var updateCheckResult: AppUpdateCheckResult?
     public var isCheckingUpdates: Bool = false
@@ -79,6 +97,7 @@ public final class AppStore {
     public var showingUpdateSheet: Bool = false
 
     private static let backupRootDefaultsKey = "AIEnv.backupRootPath"
+    private static let workspaceRootsDefaultsKey = "AIEnv.workspaceRoots"
 
     public let rulesetManager: RulesetManager
     public let scanner: ScannerService
@@ -87,6 +106,9 @@ public final class AppStore {
     public let assessmentService: CLIAssessmentService
     public let repairService: DiagnosticRepairService
     public let updateService: AppUpdateService
+    public let projectScanner: ProjectScopeScanner
+    public let centralizationService: AssetCentralizationService
+    public let discoverService: GitHubDiscoverService
 
     public init(
         rulesetManager: RulesetManager = RulesetManager(),
@@ -95,7 +117,10 @@ public final class AppStore {
         snapshotService: SnapshotService = SnapshotService(),
         assessmentService: CLIAssessmentService = CLIAssessmentService(),
         repairService: DiagnosticRepairService = DiagnosticRepairService(),
-        updateService: AppUpdateService = AppUpdateService()
+        updateService: AppUpdateService = AppUpdateService(),
+        projectScanner: ProjectScopeScanner = ProjectScopeScanner(),
+        centralizationService: AssetCentralizationService = AssetCentralizationService(),
+        discoverService: GitHubDiscoverService = GitHubDiscoverService()
     ) {
         self.rulesetManager = rulesetManager
         self.scanner = scanner
@@ -104,12 +129,41 @@ public final class AppStore {
         self.assessmentService = assessmentService
         self.repairService = repairService
         self.updateService = updateService
+        self.projectScanner = projectScanner
+        self.centralizationService = centralizationService
+        self.discoverService = discoverService
 
         if let saved = UserDefaults.standard.string(forKey: Self.backupRootDefaultsKey), !saved.isEmpty {
             self.backupRoot = URL(fileURLWithPath: saved, isDirectory: true)
         } else {
             self.backupRoot = SnapshotService.defaultBackupRoot
         }
+
+        if let savedRoots = UserDefaults.standard.stringArray(forKey: Self.workspaceRootsDefaultsKey) {
+            self.workspaceRoots = savedRoots
+        } else {
+            self.workspaceRoots = ProjectScopeScanner.defaultWorkspaceRoots(homeDirectory: scanner.homeDirectory)
+        }
+    }
+
+    public var allDiagnostics: [DiagnosticIssue] {
+        (scanResult?.diagnostics ?? []) + projectScopeResult.diagnostics
+    }
+
+    public var brokenMCPKeys: Set<String> {
+        var keys: Set<String> = []
+        for issue in allDiagnostics where issue.kind == .brokenMCPCommand && issue.projectPath == nil {
+            if let name = issue.mcpServerName {
+                keys.insert("\(issue.toolId)::\(name)")
+            }
+        }
+        return keys
+    }
+
+    public func brokenMCPReason(toolId: String, serverName: String) -> String? {
+        allDiagnostics.first {
+            $0.kind == .brokenMCPCommand && $0.projectPath == nil && $0.toolId == toolId && $0.mcpServerName == serverName
+        }?.detail
     }
 
     public func refreshAll() async {
@@ -120,7 +174,10 @@ public final class AppStore {
         let sc = scanner
         let ss = snapshotService
         let asvc = assessmentService
+        let ps = projectScanner
+        let cs = centralizationService
         let root = backupRoot
+        let roots = workspaceRoots
 
         do {
             let payload = try await Task.detached(priority: .userInitiated) {
@@ -128,6 +185,8 @@ public final class AppStore {
                 let overrides = rm.loadUserOverrides()
                 let history = rm.listHistory()
                 let scan = sc.scan(ruleset: effective)
+                let projectScan = ps.scan(userScan: scan, workspaceRoots: roots)
+                let centralReport = cs.analyze(scan: scan, kind: .skills)
                 let settingsMat = CrossProviderComparator.buildSettingsMatrix(from: scan)
                 let mcpMat = CrossProviderComparator.buildMCPMatrix(from: scan)
                 let assetMat = CrossProviderComparator.buildAssetMatrix(from: scan)
@@ -136,21 +195,26 @@ public final class AppStore {
                 let clis = asvc.detectAvailableCLIs()
                 let instr = InstructionAnalyzer.analyze(scan: scan, homeDirectory: sc.homeDirectory)
                 let runs = asvc.listRuns()
-                return (effective, overrides, history, scan, settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs)
+                return (
+                    effective, overrides, history, scan, projectScan, centralReport,
+                    settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs
+                )
             }.value
 
             effectiveRuleset = payload.0
             userOverrides = payload.1
             rulesetHistory = payload.2
             scanResult = payload.3
-            settingsMatrix = payload.4
-            mcpMatrix = payload.5
-            assetMatrix = payload.6
-            snapshots = payload.7
-            skillStatus = payload.8
-            detectedCLIs = payload.9
-            instructionInventory = payload.10
-            assessmentRuns = payload.11
+            projectScopeResult = payload.4
+            centralizationReport = payload.5
+            settingsMatrix = payload.6
+            mcpMatrix = payload.7
+            assetMatrix = payload.8
+            snapshots = payload.9
+            skillStatus = payload.10
+            detectedCLIs = payload.11
+            instructionInventory = payload.12
+            assessmentRuns = payload.13
 
             if selectedToolId == nil {
                 selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
@@ -634,6 +698,255 @@ public final class AppStore {
     }
 
     // MARK: - Helpers
+
+    // MARK: - Scopes, Cleanup, Centralization & Cross-Provider Sync
+
+    public func addWorkspaceRoot(_ url: URL) async {
+        let contracted = PathUtilities.contractTilde(url, homeDirectory: scanner.homeDirectory)
+        guard !workspaceRoots.contains(contracted) else { return }
+        workspaceRoots.append(contracted)
+        await refreshAll()
+        showToast("Added scan folder \(contracted)")
+    }
+
+    public func removeWorkspaceRoot(_ root: String) async {
+        workspaceRoots.removeAll { $0 == root }
+        await refreshAll()
+    }
+
+    public func removeStaleProjectEntry(toolId: String, projectPath: String) async throws {
+        guard let scanResult,
+              let tool = scanResult.tools.first(where: { $0.id == toolId }) else {
+            throw DiagnosticRepairError.missingTargetItem(projectPath)
+        }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            try ed.removeProjectEntry(projectPath: projectPath, from: tool)
+        }.value
+        await refreshAll()
+        showToast("Removed stale project from \(tool.rule.name)")
+    }
+
+    public func cleanAllStaleProjectEntries() async throws {
+        guard let scanResult else { return }
+        let rs = repairService
+        let ed = editor
+        let pScan = projectScopeResult
+        let count = try await Task.detached(priority: .userInitiated) {
+            try rs.removeAllStaleProjectEntries(projectScan: pScan, userScan: scanResult, editor: ed)
+        }.value
+        await refreshAll()
+        showToast("Removed \(count) stale project reference(s) (backups saved)")
+    }
+
+    public func removeAllBrokenSymlinks() async throws {
+        let rs = repairService
+        let diags = allDiagnostics
+        let count = try await Task.detached(priority: .userInitiated) {
+            try rs.removeAllBrokenSymlinks(diagnostics: diags)
+        }.value
+        await refreshAll()
+        showToast("Removed \(count) broken symlink(s)")
+    }
+
+    public func syncMCPServerToAllWritableTools(_ source: MCPServerEntry) async throws {
+        guard let scanResult else { return }
+        let writableTargets = scanResult.installedTools.filter {
+            $0.id != source.toolId && $0.rule.mcpExtractors.contains(where: \.writable)
+        }
+        guard !writableTargets.isEmpty else { return }
+        let ed = editor
+        try await Task.detached(priority: .userInitiated) {
+            for target in writableTargets {
+                if let extractor = target.rule.mcpExtractors.first(where: \.writable) {
+                    try ed.copyMCPServer(source, to: target, targetExtractor: extractor)
+                }
+            }
+        }.value
+        await refreshAll()
+        showToast("Synced MCP '\(source.name)' to \(writableTargets.count) tool(s)")
+    }
+
+    public func syncSettingAcrossTools(field: SummaryField, value: ConfigValue, targetToolIds: [String]) async throws {
+        guard let scanResult else { return }
+        let ed = editor
+        let updatedCount = try await Task.detached(priority: .userInitiated) {
+            var count = 0
+            for toolId in targetToolIds {
+                guard let tool = scanResult.tools.first(where: { $0.id == toolId }),
+                      tool.rule.summaryExtractors.contains(where: { $0.field == field }) else {
+                    continue
+                }
+                try ed.setSummaryValue(value, for: field, in: tool)
+                count += 1
+            }
+            return count
+        }.value
+        await refreshAll()
+        showToast("Applied \(field.displayName) to \(updatedCount) tool(s)")
+    }
+
+    public func syncGlobalInstructions(from sourceToolId: String, to targetToolIds: [String], useSymlink: Bool) async throws {
+        guard let scanResult,
+              let sourceTool = scanResult.tools.first(where: { $0.id == sourceToolId }) else {
+            return
+        }
+        let targetTools = targetToolIds.compactMap { id in scanResult.tools.first(where: { $0.id == id }) }
+        let ed = editor
+        let home = scanner.homeDirectory
+        let count = try await Task.detached(priority: .userInitiated) {
+            try ed.syncGlobalInstructions(from: sourceTool, to: targetTools, useSymlink: useSymlink, homeDirectory: home)
+        }.value
+        await refreshAll()
+        showToast(useSymlink
+            ? "Linked \(count) global instruction file(s) to ~/.agents/INSTRUCTIONS.md"
+            : "Copied global instructions to \(count) tool(s)")
+    }
+
+    public func centralizeAsset(assetName: String, sourceToolId: String, targetToolIds: [String]) async throws {
+        guard let scanResult else { return }
+        let cs = centralizationService
+        let res = try await Task.detached(priority: .userInitiated) {
+            try cs.centralize(
+                assetName: assetName,
+                kind: .skills,
+                sourceToolId: sourceToolId,
+                targetToolIds: targetToolIds,
+                scan: scanResult
+            )
+        }.value
+        await refreshAll()
+        showToast("Centralized '\(res.assetName)' (\(res.createdLinksCount) symlinks, \(res.replacedCopiesCount) backed up)")
+    }
+
+    public func linkAssetToTool(assetName: String, targetToolId: String) async throws {
+        guard let scanResult else { return }
+        let cs = centralizationService
+        let res = try await Task.detached(priority: .userInitiated) {
+            try cs.linkAssetToTool(assetName: assetName, kind: .skills, targetToolId: targetToolId, scan: scanResult)
+        }.value
+        await refreshAll()
+        showToast("Linked '\(res.assetName)' (\(res.createdLinksCount) symlink created)")
+    }
+
+    public func centralizeAllIdenticalDuplicates() async throws {
+        guard let scanResult else { return }
+        let cs = centralizationService
+        let report = centralizationReport
+        let res = try await Task.detached(priority: .userInitiated) {
+            try cs.centralizeAllIdenticalDuplicates(report: report, scan: scanResult)
+        }.value
+        await refreshAll()
+        showToast("Centralized \(res.processedCount) skill(s) (\(res.createdLinksCount) symlinks created)")
+    }
+
+    public func linkAllHubSkills(to targetToolIds: [String]) async throws {
+        guard let scanResult else { return }
+        let cs = centralizationService
+        let report = centralizationReport
+        let res = try await Task.detached(priority: .userInitiated) {
+            try cs.linkAllHubSkills(to: targetToolIds, report: report, scan: scanResult)
+        }.value
+        await refreshAll()
+        showToast("Linked \(res.createdLinksCount) skill(s) across \(res.processedCount) asset(s)")
+    }
+
+    // MARK: - GitHub Trends, AI Investigation & 1-Click Install
+
+    public func loadTrendingRepositories(
+        category: TrendCategory,
+        timeframe: TrendTimeframe,
+        searchQuery: String
+    ) async {
+        isLoadingTrends = true
+        trendErrorMessage = nil
+        defer { isLoadingTrends = false }
+
+        let ds = discoverService
+        do {
+            let repos = try await ds.fetchTrending(category: category, timeframe: timeframe, searchQuery: searchQuery)
+            trendingRepos = repos
+        } catch {
+            trendErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func inspectTrendingRepository(_ repo: TrendingRepository) async throws -> RepoInspectionDetail {
+        let ds = discoverService
+        let current = scanResult
+        return try await ds.inspectRepository(repo, currentScan: current)
+    }
+
+    public func investigateRepositoryWithAI(
+        detail: RepoInspectionDetail,
+        assessor: DetectedCLIAssessor
+    ) async throws -> RepoAIInvestigation {
+        let ds = discoverService
+        let asvc = assessmentService
+        let current = scanResult
+        return try await Task.detached(priority: .userInitiated) {
+            try await ds.investigateWithAI(
+                detail: detail,
+                currentScan: current,
+                assessor: assessor,
+                assessmentService: asvc
+            )
+        }.value
+    }
+
+    public func installSkillRepo(
+        _ repo: TrendingRepository,
+        targetToolIds: [String]
+    ) async throws -> InstallExecutionResult {
+        guard let scanResult else {
+            throw GitHubDiscoverError.commandFailed("No scan result available.")
+        }
+        let ds = discoverService
+        let cs = centralizationService
+        let res = try await Task.detached(priority: .userInitiated) {
+            try await ds.installSkillRepository(repo, targetToolIds: targetToolIds, scan: scanResult, centralization: cs)
+        }.value
+        await refreshAll()
+        showToast(res.summary)
+        return res
+    }
+
+    public func installDiscoveredMCP(
+        _ draft: MCPServerDraft,
+        targetToolIds: [String]
+    ) async throws -> InstallExecutionResult {
+        guard let scanResult else {
+            throw GitHubDiscoverError.commandFailed("No scan result available.")
+        }
+        let ds = discoverService
+        let ed = editor
+        let res = try await Task.detached(priority: .userInitiated) {
+            try ds.installMCPServer(draft, targetToolIds: targetToolIds, scan: scanResult, editor: ed)
+        }.value
+        await refreshAll()
+        showToast(res.summary)
+        return res
+    }
+
+    public func runDiscoveredCLICommand(_ command: String) async throws -> InstallExecutionResult {
+        let ds = discoverService
+        let res = try await Task.detached(priority: .userInitiated) {
+            try await ds.runCLICommand(command)
+        }.value
+        await refreshAll()
+        showToast(res.summary)
+        return res
+    }
+
+    public func cloneDiscoveredRepo(_ repo: TrendingRepository, into parentDirectory: URL) async throws -> InstallExecutionResult {
+        let ds = discoverService
+        let res = try await Task.detached(priority: .userInitiated) {
+            try await ds.cloneRepository(repo, into: parentDirectory)
+        }.value
+        await refreshAll()
+        showToast(res.summary)
+        return res
+    }
 
     public func revealInFinder(_ url: URL) {
         if FileManager.default.fileExists(atPath: url.path) {
