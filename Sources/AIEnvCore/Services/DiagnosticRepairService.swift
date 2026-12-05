@@ -5,6 +5,9 @@ public enum DiagnosticFixAction: Sendable, Equatable {
     case relinkSymlink(linkPath: String, newTarget: String)
     case replaceFileContent(toolId: String, itemId: String, path: String, newContent: String)
     case syncMCPServer(serverName: String, sourceToolId: String, targetToolIds: [String])
+    case disableMCPServer(serverName: String, toolId: String)
+    case removeMCPServer(serverName: String, toolId: String)
+    case removeStaleProjectEntry(toolId: String, projectPath: String)
 }
 
 public struct DiagnosticFixOption: Identifiable, Sendable, Equatable {
@@ -122,6 +125,40 @@ public final class DiagnosticRepairService: Sendable {
             return analyzeParseError(issue: issue, scan: scan)
         case .mcpDrift:
             return analyzeMCPDrift(issue: issue, scan: scan)
+        case .brokenMCPCommand:
+            return analyzeBrokenMCPCommand(issue: issue, scan: scan)
+        case .brokenHookCommand:
+            return DiagnosticAnalysis(
+                issue: issue,
+                rootCauseSummary: "Hook configuration references a script or executable path that no longer exists.",
+                evidenceLines: [
+                    issue.detail,
+                    issue.path.map { "Config file: \($0)" } ?? "Tool: \(issue.toolName)"
+                ],
+                proposedFixes: []
+            )
+        case .staleProjectEntry:
+            return analyzeStaleProjectEntry(issue: issue)
+        case .scopeConflict:
+            return DiagnosticAnalysis(
+                issue: issue,
+                rootCauseSummary: issue.detail,
+                evidenceLines: [
+                    issue.projectPath.map { "Project: \($0)" } ?? "Scope: \(issue.scopeLabel ?? "Project")",
+                    "Project-level config overrides User-level defaults. Inspect both in Scopes & Cleanup or Compare Providers."
+                ],
+                proposedFixes: []
+            )
+        case .duplicateAssetCopy:
+            return DiagnosticAnalysis(
+                issue: issue,
+                rootCauseSummary: issue.detail,
+                evidenceLines: [
+                    issue.assetName.map { "Asset: \($0)" } ?? "Tool: \(issue.toolName)",
+                    "Use Scopes & Cleanup -> Centralize & Dedup to move the canonical copy to ~/.agents/skills and link tools."
+                ],
+                proposedFixes: []
+            )
         case .unreadable:
             return DiagnosticAnalysis(
                 issue: issue,
@@ -315,6 +352,70 @@ public final class DiagnosticRepairService: Sendable {
         )
     }
 
+    private func analyzeBrokenMCPCommand(issue: DiagnosticIssue, scan: ScanResult) -> DiagnosticAnalysis {
+        let serverName = issue.mcpServerName ?? ""
+        let matchingEntry = scan.mcpServers.first { $0.name == serverName && $0.toolId == issue.toolId }
+        var evidence: [String] = [
+            "Tool: \(issue.toolName) (\(issue.scopeLabel ?? "User") Scope)",
+            issue.detail
+        ]
+        if let path = issue.path {
+            evidence.append("Source: \(path)")
+        }
+        if let entry = matchingEntry {
+            let cmdDisplay = [entry.command ?? ""] + entry.args
+            evidence.append("Configured command: \(cmdDisplay.joined(separator: " "))")
+        }
+
+        var fixes: [DiagnosticFixOption] = []
+        let isUserLevelTool = (issue.projectPath == nil)
+        let isWritable = scan.tools.first(where: { $0.id == issue.toolId })?.rule.mcpExtractors.contains(where: \.writable) == true
+
+        if isUserLevelTool && isWritable && !serverName.isEmpty {
+            fixes.append(DiagnosticFixOption(
+                title: "Disable MCP Server '\(serverName)'",
+                description: "Keep configuration in \(issue.toolName) but mark it disabled so the client stops failing to spawn it (pre-edit backup saved).",
+                isDestructive: false,
+                action: .disableMCPServer(serverName: serverName, toolId: issue.toolId)
+            ))
+            fixes.append(DiagnosticFixOption(
+                title: "Remove MCP Server '\(serverName)'",
+                description: "Delete '\(serverName)' from \(issue.toolName) (pre-edit backup saved).",
+                isDestructive: true,
+                action: .removeMCPServer(serverName: serverName, toolId: issue.toolId)
+            ))
+        }
+
+        return DiagnosticAnalysis(
+            issue: issue,
+            rootCauseSummary: "MCP server '\(serverName)' cannot start because its executable, referenced script, or endpoint is invalid.",
+            evidenceLines: evidence,
+            proposedFixes: fixes
+        )
+    }
+
+    private func analyzeStaleProjectEntry(issue: DiagnosticIssue) -> DiagnosticAnalysis {
+        let projPath = issue.projectPath ?? ""
+        let fixes: [DiagnosticFixOption] = projPath.isEmpty ? [] : [
+            DiagnosticFixOption(
+                title: "Remove Stale Project Entry",
+                description: "Remove '\(projPath)' from \(issue.toolName) config (pre-edit backup created automatically).",
+                isDestructive: true,
+                action: .removeStaleProjectEntry(toolId: issue.toolId, projectPath: projPath)
+            )
+        ]
+
+        return DiagnosticAnalysis(
+            issue: issue,
+            rootCauseSummary: "Registered project folder '\(projPath)' no longer exists on disk.",
+            evidenceLines: [
+                "Config file: \(issue.path ?? issue.toolName)",
+                "Missing directory: \(projPath)"
+            ],
+            proposedFixes: fixes
+        )
+    }
+
     // MARK: - Applying Deterministic Fixes
 
     @discardableResult
@@ -367,7 +468,73 @@ public final class DiagnosticRepairService: Sendable {
                 updatedTools.append(targetTool.rule.name)
             }
             return "Synced '\(serverName)' to \(updatedTools.joined(separator: ", "))"
+
+        case let .disableMCPServer(serverName, toolId):
+            guard let tool = scan.tools.first(where: { $0.id == toolId }),
+                  let extractor = tool.rule.mcpExtractors.first(where: \.writable),
+                  let entry = scan.mcpServers.first(where: { $0.name == serverName && $0.toolId == toolId }) else {
+                throw DiagnosticRepairError.missingMCPSource("Writable MCP '\(serverName)' in '\(toolId)' not found.")
+            }
+            var draft = MCPServerDraft(from: entry)
+            draft.disabled = true
+            try editor.upsertMCPServer(draft, into: tool, extractor: extractor)
+            return "Disabled '\(serverName)' in \(tool.rule.name)"
+
+        case let .removeMCPServer(serverName, toolId):
+            guard let tool = scan.tools.first(where: { $0.id == toolId }),
+                  let extractor = tool.rule.mcpExtractors.first(where: \.writable) else {
+                throw DiagnosticRepairError.missingMCPSource("Writable MCP '\(serverName)' in '\(toolId)' not found.")
+            }
+            try editor.deleteMCPServer(named: serverName, from: tool, extractor: extractor)
+            return "Removed '\(serverName)' from \(tool.rule.name)"
+
+        case let .removeStaleProjectEntry(toolId, projectPath):
+            guard let tool = scan.tools.first(where: { $0.id == toolId }) else {
+                throw DiagnosticRepairError.missingTargetItem(projectPath)
+            }
+            try editor.removeProjectEntry(projectPath: projectPath, from: tool)
+            return "Removed stale project '\(URL(fileURLWithPath: projectPath).lastPathComponent)' from \(tool.rule.name)"
         }
+    }
+
+    // MARK: - Batch Cleanup Helpers
+
+    @discardableResult
+    public func removeAllStaleProjectEntries(
+        projectScan: ProjectScopeScanResult,
+        userScan: ScanResult,
+        editor: ConfigEditorService
+    ) throws -> Int {
+        var count = 0
+        for staleProject in projectScan.staleProjects {
+            for src in staleProject.registrationSources {
+                guard let toolId = src.toolId,
+                      let tool = userScan.tools.first(where: { $0.id == toolId }) else {
+                    continue
+                }
+                try editor.removeProjectEntry(projectPath: staleProject.path, from: tool)
+                count += 1
+            }
+        }
+        return count
+    }
+
+    @discardableResult
+    public func removeAllBrokenSymlinks(diagnostics: [DiagnosticIssue]) throws -> Int {
+        let fm = FileManager.default
+        var removed = 0
+        var seen: Set<String> = []
+        for issue in diagnostics where issue.kind == .brokenSymlink {
+            guard let rawPath = issue.path, !seen.contains(rawPath) else { continue }
+            seen.insert(rawPath)
+            let url = PathUtilities.expandTilde(rawPath, homeDirectory: homeDirectory)
+            let sym = PathUtilities.inspectSymlink(at: url)
+            if sym.isSymlink && sym.isBroken {
+                try fm.removeItem(at: url)
+                removed += 1
+            }
+        }
+        return removed
     }
 
     // MARK: - AI CLI Deep Root-Cause Analysis

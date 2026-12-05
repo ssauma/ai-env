@@ -12,8 +12,19 @@ struct ContentView: View {
             )) {
                 Section("Workspace") {
                     ForEach(AppSection.allCases) { section in
-                        Label(section.title, systemImage: section.systemImage)
-                            .tag(section)
+                        HStack {
+                            Label(section.title, systemImage: section.systemImage)
+                            if section == .scopes && !store.allDiagnostics.isEmpty {
+                                Spacer()
+                                Text("\(store.allDiagnostics.count)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .tag(section)
                     }
                 }
 
@@ -90,8 +101,12 @@ struct ContentView: View {
                 switch store.selectedSection {
                 case .overview:
                     OverviewView(store: store)
+                case .scopes:
+                    ScopesCleanupView(store: store)
                 case .compare:
                     CompareView(store: store)
+                case .discover:
+                    DiscoverView(store: store)
                 case .assess:
                     AssessView(store: store)
                 case .tools:

@@ -130,7 +130,7 @@ struct CompareView: View {
                         GridRow {
                             Text("Setting")
                                 .font(.headline)
-                                .frame(width: 170, alignment: .leading)
+                                .frame(width: 165, alignment: .leading)
                             Text("Status")
                                 .font(.headline)
                                 .frame(width: 85, alignment: .leading)
@@ -145,10 +145,13 @@ struct CompareView: View {
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
-                                    .frame(width: 180, alignment: .leading)
+                                    .frame(width: 175, alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
                             }
+                            Text("Unify / Apply")
+                                .font(.headline)
+                                .frame(width: 145, alignment: .leading)
                         }
                         .padding(.bottom, 4)
 
@@ -156,9 +159,16 @@ struct CompareView: View {
 
                         ForEach(rows) { row in
                             GridRow {
-                                Text(row.label)
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(width: 170, alignment: .leading)
+                                HStack(spacing: 6) {
+                                    if row.hasDifference {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(Color.orange)
+                                            .frame(width: 4, height: 18)
+                                    }
+                                    Text(row.label)
+                                        .font(.subheadline.weight(.medium))
+                                }
+                                .frame(width: 165, alignment: .leading)
 
                                 StatusBadge(
                                     text: row.hasDifference ? "Differs" : "Aligned",
@@ -170,13 +180,20 @@ struct CompareView: View {
                                     let val = row.valuesByToolId[col.id]
                                     Text(val ?? "—")
                                         .font(val == nil ? .body : .callout.monospaced())
-                                        .foregroundStyle(val == nil ? .tertiary : .primary)
+                                        .foregroundStyle(val == nil ? .tertiary : (row.hasDifference ? .primary : .secondary))
                                         .lineLimit(2)
                                         .textSelection(.enabled)
-                                        .frame(width: 180, alignment: .leading)
+                                        .padding(.horizontal, row.hasDifference && val != nil ? 6 : 0)
+                                        .padding(.vertical, row.hasDifference && val != nil ? 3 : 0)
+                                        .background(row.hasDifference && val != nil ? Color.orange.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                        .frame(width: 175, alignment: .leading)
                                 }
+
+                                settingsRowActionView(row: row, columns: matrix.columns)
+                                    .frame(width: 145, alignment: .leading)
                             }
                             .padding(.vertical, 6)
+                            .background(row.hasDifference ? Color.orange.opacity(0.05) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                             Divider()
                         }
                     }
@@ -213,10 +230,10 @@ struct CompareView: View {
                         GridRow {
                             Text("MCP Server")
                                 .font(.headline)
-                                .frame(width: 190, alignment: .leading)
+                                .frame(width: 180, alignment: .leading)
                             Text("Sync Status")
                                 .font(.headline)
-                                .frame(width: 115, alignment: .leading)
+                                .frame(width: 105, alignment: .leading)
                             ForEach(matrix.columns) { col in
                                 Button {
                                     store.openTool(col.id)
@@ -228,21 +245,28 @@ struct CompareView: View {
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
-                                    .frame(width: 175, alignment: .leading)
+                                    .frame(width: 170, alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
                             }
+                            Text("Sync All")
+                                .font(.headline)
+                                .frame(width: 130, alignment: .leading)
                         }
                         .padding(.bottom, 4)
 
                         Divider()
 
                         ForEach(filteredRows) { row in
+                            let rowBg: Color = row.hasConfigConflict
+                                ? Color.red.opacity(0.06)
+                                : (row.isPartialCoverage ? Color.orange.opacity(0.05) : Color.clear)
+
                             GridRow {
                                 Text(row.serverName)
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
-                                    .frame(width: 190, alignment: .leading)
+                                    .frame(width: 180, alignment: .leading)
 
                                 Group {
                                     if row.hasConfigConflict {
@@ -253,14 +277,18 @@ struct CompareView: View {
                                         StatusBadge(text: "Synced", color: .green)
                                     }
                                 }
-                                .frame(width: 115, alignment: .leading)
+                                .frame(width: 105, alignment: .leading)
 
                                 ForEach(matrix.columns) { col in
                                     mcpCellView(row: row, column: col)
-                                        .frame(width: 175, alignment: .leading)
+                                        .frame(width: 170, alignment: .leading)
                                 }
+
+                                mcpRowSyncAction(row: row, columns: matrix.columns)
+                                    .frame(width: 130, alignment: .leading)
                             }
                             .padding(.vertical, 6)
+                            .background(rowBg, in: RoundedRectangle(cornerRadius: 6))
                             Divider()
                         }
                     }
@@ -275,6 +303,7 @@ struct CompareView: View {
         let state = row.cellsByToolId[column.id] ?? .missing
         let targetTool = store.scanResult?.tools.first { $0.id == column.id }
         let sampleEntry = row.cellsByToolId.values.compactMap(\.entry).first
+        let brokenReason = store.brokenMCPReason(toolId: column.id, serverName: row.serverName)
 
         switch state {
         case let .present(entry):
@@ -283,15 +312,16 @@ struct CompareView: View {
                     inspectedMCPEntry = entry
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                        Image(systemName: brokenReason != nil ? "exclamationmark.octagon.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(brokenReason != nil ? .red : .green)
                         Text(entry.command ?? entry.url ?? entry.transport)
                             .font(.caption.monospaced())
+                            .foregroundStyle(brokenReason != nil ? .red : .primary)
                             .lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
-                .help("Inspect or copy \(entry.name) from \(column.name)")
+                .help(brokenReason ?? "Inspect or copy \(entry.name) from \(column.name)")
 
                 if let targetTool, targetTool.rule.mcpExtractors.contains(where: \.writable) {
                     Menu {
@@ -386,6 +416,7 @@ struct CompareView: View {
             }
             return true
         }
+        let dupCount = store.centralizationReport.identicalDuplicateCount + store.centralizationReport.divergedDuplicateCount
 
         return Group {
             if matrix.columns.isEmpty || filteredRows.isEmpty {
@@ -396,50 +427,89 @@ struct CompareView: View {
                 )
             } else {
                 ScrollView([.horizontal, .vertical]) {
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                        GridRow {
-                            Text("Asset")
-                                .font(.headline)
-                                .frame(width: 210, alignment: .leading)
-                            Text("Kind")
-                                .font(.headline)
-                                .frame(width: 80, alignment: .leading)
-                            ForEach(matrix.columns) { col in
-                                Button {
-                                    store.openTool(col.id)
-                                } label: {
-                                    Text(col.name)
-                                        .font(.headline)
-                                        .frame(width: 145, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.bottom, 4)
-
-                        Divider()
-
-                        ForEach(filteredRows) { row in
-                            GridRow {
-                                Text(row.assetName)
+                    VStack(alignment: .leading, spacing: 12) {
+                        if dupCount > 0 {
+                            HStack(spacing: 12) {
+                                Image(systemName: "square.stack.3d.down.right")
+                                    .foregroundStyle(.orange)
+                                Text("\(dupCount) asset(s) have duplicate local copies across tools.")
                                     .font(.callout.weight(.medium))
-                                    .lineLimit(1)
-                                    .frame(width: 210, alignment: .leading)
-
-                                Text(row.kind.displayName)
-                                    .font(.caption)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.quaternary, in: Capsule())
-                                    .frame(width: 80, alignment: .leading)
-
-                                ForEach(matrix.columns) { col in
-                                    assetCellView(row.cellsByToolId[col.id] ?? .missing)
-                                        .frame(width: 145, alignment: .leading)
+                                Spacer()
+                                if store.centralizationReport.identicalDuplicateCount > 0 {
+                                    Button("Centralize Identical (\(store.centralizationReport.identicalDuplicateCount))") {
+                                        Task {
+                                            do {
+                                                try await store.centralizeAllIdenticalDuplicates()
+                                            } catch {
+                                                store.errorMessage = error.localizedDescription
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
                                 }
+                                Button("Open Centralize View") {
+                                    store.selectedSection = .scopes
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
-                            .padding(.vertical, 4)
+                            .padding(12)
+                            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                        }
+
+                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                            GridRow {
+                                Text("Asset")
+                                    .font(.headline)
+                                    .frame(width: 200, alignment: .leading)
+                                Text("Kind")
+                                    .font(.headline)
+                                    .frame(width: 75, alignment: .leading)
+                                ForEach(matrix.columns) { col in
+                                    Button {
+                                        store.openTool(col.id)
+                                    } label: {
+                                        Text(col.name)
+                                            .font(.headline)
+                                            .frame(width: 135, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Text("Action")
+                                    .font(.headline)
+                                    .frame(width: 120, alignment: .leading)
+                            }
+                            .padding(.bottom, 4)
+
                             Divider()
+
+                            ForEach(filteredRows) { row in
+                                GridRow {
+                                    Text(row.assetName)
+                                        .font(.callout.weight(.medium))
+                                        .lineLimit(1)
+                                        .frame(width: 200, alignment: .leading)
+
+                                    Text(row.kind.displayName)
+                                        .font(.caption)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(.quaternary, in: Capsule())
+                                        .frame(width: 75, alignment: .leading)
+
+                                    ForEach(matrix.columns) { col in
+                                        assetCellView(row: row, column: col)
+                                            .frame(width: 135, alignment: .leading)
+                                    }
+
+                                    assetRowActionView(row: row, columns: matrix.columns)
+                                        .frame(width: 120, alignment: .leading)
+                                }
+                                .padding(.vertical, 4)
+                                .background(row.hasDrift ? Color.orange.opacity(0.04) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                Divider()
+                            }
                         }
                     }
                     .padding(20)
@@ -449,7 +519,8 @@ struct CompareView: View {
     }
 
     @ViewBuilder
-    private func assetCellView(_ state: AssetCellState) -> some View {
+    private func assetCellView(row: AssetComparisonRow, column: ComparisonToolColumn) -> some View {
+        let state = row.cellsByToolId[column.id] ?? .missing
         switch state {
         case let .linked(target):
             StatusBadge(text: "Symlink", color: .blue)
@@ -460,8 +531,204 @@ struct CompareView: View {
             StatusBadge(text: "Broken", color: .red)
                 .help("Broken symlink -> \(target)")
         case .missing:
-            Text("—")
-                .foregroundStyle(.tertiary)
+            if row.kind == .skills,
+               column.id != "shared-agents",
+               let tool = store.scanResult?.tools.first(where: { $0.id == column.id }),
+               tool.items.contains(where: { $0.rule.kind == .skills && $0.rule.format == .directory }) {
+                Button {
+                    Task {
+                        do {
+                            try await store.linkAssetToTool(assetName: row.assetName, targetToolId: column.id)
+                        } catch {
+                            store.errorMessage = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Label("Link", systemImage: "link.badge.plus")
+                        .font(.caption2)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else {
+                Text("—")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    // MARK: - Provider Sync Action Helpers
+
+    @ViewBuilder
+    private func settingsRowActionView(row: SettingsComparisonRow, columns: [ComparisonToolColumn]) -> some View {
+        if row.id == "global-instructions" {
+            let sourceTools = (store.scanResult?.installedTools ?? []).filter { tool in
+                tool.items.contains { $0.rule.kind == .rules && $0.rule.format == .markdown && $0.exists }
+            }
+            let allInstructionToolIds = (store.scanResult?.installedTools ?? []).filter { tool in
+                tool.items.contains { $0.rule.kind == .rules && $0.rule.format == .markdown }
+            }.map(\.id)
+
+            if !sourceTools.isEmpty && allInstructionToolIds.count > 1 {
+                Menu("Unify...") {
+                    ForEach(sourceTools) { src in
+                        Button("Copy \(src.rule.name) to All") {
+                            Task {
+                                do {
+                                    try await store.syncGlobalInstructions(from: src.id, to: allInstructionToolIds, useSymlink: false)
+                                } catch {
+                                    store.errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
+                        Button("Symlink All to ~/.agents via \(src.rule.name)") {
+                            Task {
+                                do {
+                                    try await store.syncGlobalInstructions(from: src.id, to: allInstructionToolIds, useSymlink: true)
+                                } catch {
+                                    store.errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+            } else {
+                Text("—").foregroundStyle(.tertiary)
+            }
+        } else if let field = SummaryField(rawValue: row.id) {
+            let toolsWithExtractor = (store.scanResult?.installedTools ?? []).filter {
+                $0.rule.summaryExtractors.contains { $0.field == field }
+            }
+            let sourceCandidates = toolsWithExtractor.compactMap { tool -> (tool: ScannedTool, value: ConfigValue, display: String)? in
+                guard let ext = tool.rule.summaryExtractors.first(where: { $0.field == field }),
+                      let val = tool.item(withId: ext.itemId)?.parsedValue?.value(atKeyPath: ext.keyPath) else {
+                    return nil
+                }
+                return (tool, val, val.displayString)
+            }
+
+            if sourceCandidates.isEmpty || toolsWithExtractor.count < 2 {
+                Text("—").foregroundStyle(.tertiary)
+            } else if !row.hasDifference {
+                Label("Aligned", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            } else {
+                Menu("Apply All...") {
+                    ForEach(sourceCandidates, id: \.tool.id) { cand in
+                        Button("Use \(cand.tool.rule.name): \(cand.display)") {
+                            let targetIds = toolsWithExtractor.map(\.id)
+                            Task {
+                                do {
+                                    try await store.syncSettingAcrossTools(field: field, value: cand.value, targetToolIds: targetIds)
+                                } catch {
+                                    store.errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+            }
+        } else {
+            Text("—").foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private func mcpRowSyncAction(row: MCPComparisonRow, columns: [ComparisonToolColumn]) -> some View {
+        let entries = row.cellsByToolId.values.compactMap(\.entry)
+        if row.hasConfigConflict {
+            Menu("Use Source...") {
+                ForEach(entries) { entry in
+                    Button("Use \(entry.toolName) for All") {
+                        Task {
+                            do {
+                                try await store.syncMCPServerToAllWritableTools(entry)
+                            } catch {
+                                store.errorMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                }
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+        } else if row.isPartialCoverage, let sample = entries.first {
+            Button {
+                Task {
+                    do {
+                        try await store.syncMCPServerToAllWritableTools(sample)
+                    } catch {
+                        store.errorMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label("Add to All", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Label("Synced", systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        }
+    }
+
+    @ViewBuilder
+    private func assetRowActionView(row: AssetComparisonRow, columns: [ComparisonToolColumn]) -> some View {
+        if row.kind == .skills, let candidate = store.centralizationReport.candidate(named: row.assetName) {
+            switch candidate.status {
+            case .identicalDuplicates, .hasBrokenLinks:
+                Button("Centralize") {
+                    let src = candidate.recommendedSourceToolId ?? candidate.localCopyLocations.first?.toolId ?? "shared-agents"
+                    let targets = candidate.locations.filter { $0.toolId != "shared-agents" }.map(\.toolId)
+                    Task {
+                        do {
+                            try await store.centralizeAsset(assetName: row.assetName, sourceToolId: src, targetToolIds: targets)
+                        } catch {
+                            store.errorMessage = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+
+            case .divergedDuplicates:
+                Button("Resolve...") {
+                    store.selectedSection = .scopes
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.mini)
+
+            case .singleLocalCopy, .partialSymlinkCoverage:
+                Button("Link All") {
+                    let src = candidate.hubHasCopy ? "shared-agents" : (candidate.recommendedSourceToolId ?? "shared-agents")
+                    let allTargets = store.centralizationReport.skillCapableTools
+                        .map(\.id)
+                        .filter { $0 != "shared-agents" }
+                    Task {
+                        do {
+                            try await store.centralizeAsset(assetName: row.assetName, sourceToolId: src, targetToolIds: allTargets)
+                        } catch {
+                            store.errorMessage = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+            case .centralized:
+                Label("Synced", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+        } else {
+            Text("—").foregroundStyle(.tertiary)
         }
     }
 }

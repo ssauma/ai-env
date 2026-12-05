@@ -239,6 +239,57 @@ public enum TOMLSectionEditor {
         return result
     }
 
+    /// Sets a top-level `key = value` before the first `[table]` header, preserving comments and sections.
+    public static func setTopLevelValue(
+        in text: String,
+        key: String,
+        value: ConfigValue
+    ) throws -> String {
+        _ = try TOMLCodec.parse(text)
+        let formattedLine = "\(TOMLCodec.formatKey(key)) = \(TOMLCodec.formatInlineValue(value))"
+        var lines = splitLinesPreservingStructure(text)
+
+        var firstHeaderIndex: Int?
+        var replaced = false
+        for idx in lines.indices {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            if trimmed.hasPrefix("[") {
+                firstHeaderIndex = idx
+                break
+            }
+            if let eqIdx = trimmed.firstIndex(of: "=") {
+                let lhs = String(trimmed[..<eqIdx]).trimmingCharacters(in: .whitespaces)
+                if let parsedPath = try? TOMLParser.parseKeyPathString(lhs),
+                   parsedPath == [key] {
+                    lines[idx] = formattedLine
+                    replaced = true
+                    break
+                }
+            }
+        }
+
+        if !replaced {
+            if let headerIdx = firstHeaderIndex {
+                var insertAt = headerIdx
+                while insertAt > 0 && lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                    insertAt -= 1
+                }
+                lines.insert(formattedLine, at: insertAt)
+                if insertAt + 1 < lines.count && !lines[insertAt + 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                    lines.insert("", at: insertAt + 1)
+                }
+            } else {
+                lines.append(formattedLine)
+            }
+        }
+
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+        let result = joined.isEmpty ? "" : joined + "\n"
+        _ = try TOMLCodec.parse(result)
+        return result
+    }
+
     private static func splitLinesPreservingStructure(_ text: String) -> [String] {
         if text.isEmpty { return [] }
         var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
