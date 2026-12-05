@@ -59,6 +59,11 @@ public final class AppStore {
     public var assessmentRuns: [AssessmentRun] = []
     public var isAssessing: Bool = false
 
+    public var updateCheckResult: AppUpdateCheckResult?
+    public var isCheckingUpdates: Bool = false
+    public var isUpdatingApp: Bool = false
+    public var updateProgressMessage: String = ""
+
     public var backupRoot: URL {
         didSet {
             UserDefaults.standard.set(backupRoot.path, forKey: Self.backupRootDefaultsKey)
@@ -71,6 +76,7 @@ public final class AppStore {
     public var errorMessage: String?
 
     public var showingQuickBackupSheet: Bool = false
+    public var showingUpdateSheet: Bool = false
 
     private static let backupRootDefaultsKey = "AIEnv.backupRootPath"
 
@@ -79,19 +85,25 @@ public final class AppStore {
     public let editor: ConfigEditorService
     public let snapshotService: SnapshotService
     public let assessmentService: CLIAssessmentService
+    public let repairService: DiagnosticRepairService
+    public let updateService: AppUpdateService
 
     public init(
         rulesetManager: RulesetManager = RulesetManager(),
         scanner: ScannerService = ScannerService(),
         editor: ConfigEditorService = ConfigEditorService(),
         snapshotService: SnapshotService = SnapshotService(),
-        assessmentService: CLIAssessmentService = CLIAssessmentService()
+        assessmentService: CLIAssessmentService = CLIAssessmentService(),
+        repairService: DiagnosticRepairService = DiagnosticRepairService(),
+        updateService: AppUpdateService = AppUpdateService()
     ) {
         self.rulesetManager = rulesetManager
         self.scanner = scanner
         self.editor = editor
         self.snapshotService = snapshotService
         self.assessmentService = assessmentService
+        self.repairService = repairService
+        self.updateService = updateService
 
         if let saved = UserDefaults.standard.string(forKey: Self.backupRootDefaultsKey), !saved.isEmpty {
             self.backupRoot = URL(fileURLWithPath: saved, isDirectory: true)
@@ -513,6 +525,112 @@ public final class AppStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - Diagnostic Repair & App Self-Update
+
+    public func analyzeDiagnostic(_ issue: DiagnosticIssue) -> DiagnosticAnalysis {
+        guard let scanResult else {
+            return DiagnosticAnalysis(
+                issue: issue,
+                rootCauseSummary: issue.detail,
+                evidenceLines: [],
+                proposedFixes: []
+            )
+        }
+        return repairService.analyze(issue: issue, scan: scanResult)
+    }
+
+    public func applyDiagnosticFix(_ fix: DiagnosticFixOption) async throws -> String {
+        guard let scanResult else {
+            throw DiagnosticRepairError.missingTargetItem(fix.title)
+        }
+        let rs = repairService
+        let ed = editor
+        let summary = try await Task.detached(priority: .userInitiated) {
+            try rs.applyFix(fix, scan: scanResult, editor: ed)
+        }.value
+        await refreshAll()
+        showToast(summary)
+        return summary
+    }
+
+    public func runAIDiagnosticAnalysis(
+        issue: DiagnosticIssue,
+        analysis: DiagnosticAnalysis,
+        assessor: DetectedCLIAssessor
+    ) async throws -> AIDiagnosticResponse {
+        guard let scanResult else {
+            throw DiagnosticRepairError.missingTargetItem(issue.title)
+        }
+        let rs = repairService
+        let asvc = assessmentService
+        return try await Task.detached(priority: .userInitiated) {
+            try await rs.runAIAnalysis(
+                issue: issue,
+                analysis: analysis,
+                scan: scanResult,
+                assessor: assessor,
+                assessmentService: asvc
+            )
+        }.value
+    }
+
+    public func applyAIFixedFileContent(issue: DiagnosticIssue, newContent: String) async throws {
+        guard let scanResult,
+              let tool = scanResult.tools.first(where: { $0.id == issue.toolId }),
+              let item = (issue.itemId.flatMap { tool.item(withId: $0) }
+                ?? issue.path.flatMap { p in tool.items.first(where: { $0.rule.path == p }) }) else {
+            throw DiagnosticRepairError.missingTargetItem(issue.path ?? issue.title)
+        }
+        try await saveEditedConfig(text: newContent, for: item)
+    }
+
+    public func checkForAppUpdates(silent: Bool = false) async {
+        isCheckingUpdates = true
+        defer { isCheckingUpdates = false }
+
+        let svc = updateService
+        let info = svc.currentInstalledInfo()
+        let result = await Task.detached(priority: .utility) {
+            await svc.checkForUpdates(installed: info)
+        }.value
+        updateCheckResult = result
+
+        if !silent {
+            switch result.state {
+            case .upToDate:
+                showToast("AIEnv is up to date (\(result.installed.shortCommit))")
+            case .updateAvailable:
+                showToast("Update available: \(result.latestShortCommit ?? "new build")")
+            case let .unknown(msg):
+                errorMessage = msg
+            }
+        }
+    }
+
+    public func performAppUpdateAndRelaunch() async throws {
+        let info = updateService.currentInstalledInfo()
+        let targetPath = info.isInstalledInApplications
+            ? info.bundlePath
+            : AppUpdateService.defaultApplicationsTarget
+
+        isUpdatingApp = true
+        updateProgressMessage = "Preparing update..."
+        defer {
+            isUpdatingApp = false
+        }
+
+        let svc = updateService
+        let stagedAppURL = try await svc.stageAndBuildUpdate(repoURL: info.repoURL) { stepMessage in
+            Task { @MainActor in
+                self.updateProgressMessage = stepMessage
+            }
+        }
+
+        updateProgressMessage = "Installing to \(targetPath) and relaunching..."
+        try svc.spawnInstallAndRelaunch(stagedAppURL: stagedAppURL, targetAppPath: targetPath)
+        NSApp.terminate(nil)
     }
 
     // MARK: - Helpers

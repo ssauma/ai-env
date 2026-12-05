@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @Bindable var store: AppStore
+    @State private var repairingIssue: DiagnosticIssue?
 
     private var scan: ScanResult? { store.scanResult }
 
@@ -17,6 +18,9 @@ struct OverviewView: View {
             .padding(24)
         }
         .navigationTitle("Overview")
+        .sheet(item: $repairingIssue) { issue in
+            DiagnosticRepairSheet(store: store, issue: issue)
+        }
     }
 
     private var headerSection: some View {
@@ -134,15 +138,23 @@ struct OverviewView: View {
                                 }
                             }
                             Spacer()
-                            Button("Inspect") {
-                                if issue.toolName == "Cross-Provider MCP" {
-                                    store.selectedSection = .compare
-                                } else {
-                                    store.openTool(issue.toolId)
+                            HStack(spacing: 8) {
+                                Button("Analyze & Fix") {
+                                    repairingIssue = issue
                                 }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+
+                                Button("Inspect") {
+                                    if issue.toolName == "Cross-Provider MCP" {
+                                        store.selectedSection = .compare
+                                    } else {
+                                        store.openTool(issue.toolId)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                         .padding(12)
                         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))

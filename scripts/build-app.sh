@@ -41,7 +41,13 @@ else
   exit 1
 fi
 
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
+GIT_FULL_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo "")"
+REPO_URL="https://github.com/ssauma/ai-env.git"
+REPO_SLUG="ssauma/ai-env"
+APP_VERSION="1.0.0"
+
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -61,13 +67,21 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>AIEnvGitCommit</key>
+  <string>${GIT_COMMIT}</string>
+  <key>AIEnvGitFullCommit</key>
+  <string>${GIT_FULL_COMMIT}</string>
+  <key>AIEnvRepoURL</key>
+  <string>${REPO_URL}</string>
+  <key>AIEnvRepoSlug</key>
+  <string>${REPO_SLUG}</string>
 </dict>
 </plist>
 PLIST
