@@ -84,9 +84,12 @@ struct ToolsView: View {
 
             List(filteredTools, selection: $store.selectedToolId) { tool in
                 HStack(spacing: 10) {
-                    Image(systemName: tool.rule.symbolName)
-                        .frame(width: 18)
-                        .foregroundStyle(tool.isInstalled ? .blue : .secondary)
+                    ToolIconView(
+                        toolId: tool.id,
+                        provider: tool.rule.provider,
+                        fallbackSymbol: tool.rule.symbolName,
+                        size: 24
+                    )
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tool.rule.name)
@@ -143,11 +146,12 @@ struct ToolsView: View {
 
     private func toolHeader(_ tool: ScannedTool) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            Image(systemName: tool.rule.symbolName)
-                .font(.title)
-                .foregroundStyle(.blue)
-                .frame(width: 42, height: 42)
-                .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            ToolIconView(
+                toolId: tool.id,
+                provider: tool.rule.provider,
+                fallbackSymbol: tool.rule.symbolName,
+                size: 42
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {

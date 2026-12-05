@@ -22,6 +22,14 @@ struct ContentView: View {
                                     .padding(.vertical, 2)
                                     .background(Color.orange.opacity(0.2), in: Capsule())
                                     .foregroundStyle(.orange)
+                            } else if section == .assess && store.unreadChangeCount > 0 {
+                                Spacer()
+                                Text("+\(store.unreadChangeCount)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(.green)
                             }
                         }
                         .tag(section)
@@ -35,9 +43,12 @@ struct ContentView: View {
                                 store.openTool(tool.id)
                             } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: tool.rule.symbolName)
-                                        .frame(width: 16)
-                                        .foregroundStyle(.secondary)
+                                    ToolIconView(
+                                        toolId: tool.id,
+                                        provider: tool.rule.provider,
+                                        fallbackSymbol: tool.rule.symbolName,
+                                        size: 18
+                                    )
                                     Text(tool.rule.name)
                                         .lineLimit(1)
                                     Spacer()
@@ -62,11 +73,23 @@ struct ContentView: View {
                 let info = store.updateService.currentInstalledInfo()
                 VStack(alignment: .leading, spacing: 6) {
                     Divider()
-                    HStack {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.isWatcherActive ? Color.green : Color.secondary.opacity(0.4))
+                            .frame(width: 6, height: 6)
                         Text("Ruleset v\(store.effectiveRuleset?.activeVersion ?? "-")")
                             .font(.caption)
                             .fontWeight(.medium)
                         Spacer()
+                        Button {
+                            store.showMenuBarIcon.toggle()
+                        } label: {
+                            Image(systemName: store.showMenuBarIcon ? "menubar.rectangle" : "menubar.arrow.up.rectangle")
+                                .font(.caption2)
+                                .foregroundStyle(store.showMenuBarIcon ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.showMenuBarIcon ? "Status Bar Icon: On (click to toggle)" : "Status Bar Icon: Off (click to enable)")
                         if let scanned = store.scanResult?.scannedAt {
                             Text(scanned, style: .time)
                                 .font(.caption2)

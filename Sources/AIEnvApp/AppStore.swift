@@ -2,6 +2,7 @@ import AIEnvCore
 import AppKit
 import Foundation
 import Observation
+import ServiceManagement
 
 public enum AppSection: String, CaseIterable, Identifiable, Sendable {
     case overview
@@ -96,6 +97,40 @@ public final class AppStore {
     public var showingQuickBackupSheet: Bool = false
     public var showingUpdateSheet: Bool = false
 
+    public var showMenuBarIcon: Bool = true {
+        didSet {
+            UserDefaults.standard.set(showMenuBarIcon, forKey: Self.showMenuBarIconDefaultsKey)
+            if !showMenuBarIcon && NSApp?.activationPolicy() != .regular {
+                NSApp?.setActivationPolicy(.regular)
+            }
+        }
+    }
+
+    public var hideDockWhenClosed: Bool = false {
+        didSet {
+            UserDefaults.standard.set(hideDockWhenClosed, forKey: Self.hideDockWhenClosedDefaultsKey)
+        }
+    }
+
+    public var watchForChanges: Bool = true {
+        didSet {
+            UserDefaults.standard.set(watchForChanges, forKey: Self.watchForChangesDefaultsKey)
+            updateWatcherState()
+        }
+    }
+
+    public var launchAtLoginEnabled: Bool = false
+    public var recentChanges: [DetectedConfigChange] = []
+    public var unreadChangeCount: Int = 0
+    public var isWatcherActive: Bool = false
+    public private(set) var hasCompletedInitialScan: Bool = false
+
+    private var baselineFingerprint: EnvironmentFingerprint?
+    private let fileWatcher = ConfigFileWatcher()
+
+    public static let showMenuBarIconDefaultsKey = "AIEnv.showMenuBarIcon"
+    public static let hideDockWhenClosedDefaultsKey = "AIEnv.hideDockWhenClosed"
+    private static let watchForChangesDefaultsKey = "AIEnv.watchForChanges"
     private static let backupRootDefaultsKey = "AIEnv.backupRootPath"
     private static let workspaceRootsDefaultsKey = "AIEnv.workspaceRoots"
 
@@ -144,6 +179,21 @@ public final class AppStore {
         } else {
             self.workspaceRoots = ProjectScopeScanner.defaultWorkspaceRoots(homeDirectory: scanner.homeDirectory)
         }
+
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.showMenuBarIconDefaultsKey) != nil {
+            self.showMenuBarIcon = defaults.bool(forKey: Self.showMenuBarIconDefaultsKey)
+        } else {
+            defaults.set(true, forKey: Self.showMenuBarIconDefaultsKey)
+            self.showMenuBarIcon = true
+        }
+        self.hideDockWhenClosed = defaults.bool(forKey: Self.hideDockWhenClosedDefaultsKey)
+        if defaults.object(forKey: Self.watchForChangesDefaultsKey) != nil {
+            self.watchForChanges = defaults.bool(forKey: Self.watchForChangesDefaultsKey)
+        } else {
+            self.watchForChanges = true
+        }
+        self.launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
     }
 
     public var allDiagnostics: [DiagnosticIssue] {
@@ -166,7 +216,16 @@ public final class AppStore {
         }?.detail
     }
 
-    public func refreshAll() async {
+    public func ensureInitialScanLoaded() async {
+        guard !hasCompletedInitialScan else { return }
+        hasCompletedInitialScan = true
+        await refreshAll(detectChanges: false)
+        await checkForAppUpdates(silent: true)
+        updateWatcherState()
+    }
+
+    public func refreshAll(detectChanges: Bool = true) async {
+        guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
 
@@ -195,9 +254,10 @@ public final class AppStore {
                 let clis = asvc.detectAvailableCLIs()
                 let instr = InstructionAnalyzer.analyze(scan: scan, homeDirectory: sc.homeDirectory)
                 let runs = asvc.listRuns()
+                let fp = ConfigChangeDetector.fingerprint(userScan: scan, projectScan: projectScan)
                 return (
                     effective, overrides, history, scan, projectScan, centralReport,
-                    settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs
+                    settingsMat, mcpMat, assetMat, snaps, skillStat, clis, instr, runs, fp
                 )
             }.value
 
@@ -216,12 +276,90 @@ public final class AppStore {
             instructionInventory = payload.12
             assessmentRuns = payload.13
 
+            let newFingerprint = payload.14
+            if detectChanges, let previous = baselineFingerprint {
+                let deltas = ConfigChangeDetector.diff(previous: previous, current: newFingerprint)
+                if !deltas.isEmpty {
+                    let newIds = Set(deltas.map(\.id))
+                    let kept = recentChanges.filter { !newIds.contains($0.id) }
+                    recentChanges = Array((deltas + kept).prefix(50))
+                    unreadChangeCount += deltas.count
+                    showToast("Detected \(deltas.count) configuration change(s)")
+                }
+            }
+            baselineFingerprint = newFingerprint
+
             if selectedToolId == nil {
                 selectedToolId = payload.3.installedTools.first?.id ?? payload.3.tools.first?.id
+            }
+            if watchForChanges {
+                updateWatcherState()
             }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func updateWatcherState() {
+        if !watchForChanges {
+            fileWatcher.stop()
+            isWatcherActive = false
+            return
+        }
+        let paths = ConfigFileWatcher.defaultWatchPaths(
+            homeDirectory: scanner.homeDirectory,
+            workspaceRoots: workspaceRoots
+        )
+        fileWatcher.start(paths: paths, debounceSeconds: 2.0) { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.refreshAll(detectChanges: true)
+            }
+        }
+        isWatcherActive = !paths.isEmpty
+    }
+
+    public func toggleLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            errorMessage = "Launch at Login failed: \(error.localizedDescription)"
+        }
+        launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+    }
+
+    @discardableResult
+    public func assessDetectedChanges(
+        _ changes: [DetectedConfigChange],
+        assessorIds: Set<String>? = nil
+    ) async -> [AssessmentRun] {
+        guard !changes.isEmpty else { return [] }
+        let chosenIds: Set<String>
+        if let assessorIds, !assessorIds.isEmpty {
+            chosenIds = assessorIds
+        } else if let first = detectedCLIs.first {
+            chosenIds = [first.id]
+        } else {
+            errorMessage = "No installed AI CLI detected for assessment."
+            return []
+        }
+
+        selectedSection = .assess
+        unreadChangeCount = 0
+        let notes = ConfigChangeDetector.buildAssessmentNotes(for: changes)
+        return await runAssessments(assessorIds: chosenIds, focus: .fullSystem, customNotes: notes)
+    }
+
+    public func dismissRecentChanges() {
+        recentChanges = []
+        unreadChangeCount = 0
+    }
+
+    public func markChangesRead() {
+        unreadChangeCount = 0
     }
 
     public func reloadSnapshots() {

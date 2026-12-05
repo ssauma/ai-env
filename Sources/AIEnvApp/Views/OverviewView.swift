@@ -245,9 +245,12 @@ struct OverviewView: View {
                                     store.openTool(tool.id)
                                 } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: tool.rule.symbolName)
-                                            .frame(width: 20)
-                                            .foregroundStyle(.blue)
+                                        ToolIconView(
+                                            toolId: tool.id,
+                                            provider: tool.rule.provider,
+                                            fallbackSymbol: tool.rule.symbolName,
+                                            size: 22
+                                        )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(tool.rule.name)
                                                 .font(.subheadline.weight(.medium))
