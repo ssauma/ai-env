@@ -329,18 +329,8 @@ public final class GitHubDiscoverService: Sendable {
     }
 
     public static func parseAIInvestigation(_ rawOutput: String) -> RepoAIInvestigation {
-        let decoder = JSONDecoder()
-        if let data = rawOutput.data(using: .utf8),
-           let direct = try? decoder.decode(RepoAIInvestigation.self, from: data) {
-            return direct
-        }
-        if let start = rawOutput.firstIndex(of: "{"),
-           let end = rawOutput.lastIndex(of: "}") {
-            let sub = String(rawOutput[start...end])
-            if let data = sub.data(using: .utf8),
-               let parsed = try? decoder.decode(RepoAIInvestigation.self, from: data) {
-                return parsed
-            }
+        if let parsed = JSONCodec.decodeFlexible(rawOutput, as: RepoAIInvestigation.self) {
+            return parsed
         }
         return RepoAIInvestigation(
             verdict: "caution",
@@ -581,11 +571,17 @@ public final class GitHubDiscoverService: Sendable {
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
         proc.standardInput = FileHandle.nullDevice
+        let sema = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in sema.signal() }
         do {
             try proc.run()
-            proc.waitUntilExit()
+            if sema.wait(timeout: .now() + 5.0) == .timedOut {
+                proc.terminate()
+                _ = sema.wait(timeout: .now() + 0.3)
+                return nil
+            }
             guard proc.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
             let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return (token?.isEmpty == false) ? token : nil
         } catch {

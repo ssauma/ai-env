@@ -137,7 +137,7 @@ public final class ConfigEditorService: Sendable {
             return EditableConfigDocument(item: item, originalText: starter, parsedValue: parsed)
         }
 
-        let data = try Data(contentsOf: item.resolvedURL)
+        let data = try PathUtilities.safeReadData(at: item.resolvedURL)
         switch item.rule.format {
         case .plist:
             let xml = try PlistCodec.toEditableXMLString(data)
@@ -148,7 +148,7 @@ public final class ConfigEditorService: Sendable {
             guard let text = String(data: data, encoding: .utf8) else {
                 throw ConfigCodecError.invalidUTF8
             }
-            let parsed = try? JSONCodec.parse(data)
+            let parsed = try? JSONCodec.parse(data, allowJSONC: item.rule.allowJSONC)
             return EditableConfigDocument(item: item, originalText: text, parsedValue: parsed)
 
         case .toml:
@@ -166,17 +166,23 @@ public final class ConfigEditorService: Sendable {
         }
     }
 
-    public func validate(text: String, format: ConfigFormat) -> SyntaxValidationResult {
+    public func validate(text: String, format: ConfigFormat, allowJSONC: Bool = false) -> SyntaxValidationResult {
         switch format {
         case .json:
-            return JSONCodec.validate(text)
+            return JSONCodec.validate(text, allowJSONC: allowJSONC)
         case .toml:
             return TOMLCodec.validate(text)
         case .plist:
             return PlistCodec.validate(text)
+        case .yaml:
+            return YAMLValidator.validate(text)
         default:
             return .valid
         }
+    }
+
+    public func validate(text: String, for item: ScannedItem) -> SyntaxValidationResult {
+        validate(text: text, format: item.rule.format, allowJSONC: item.rule.allowJSONC)
     }
 
     public func diff(original: String, modified: String) -> DiffResult {
@@ -184,7 +190,7 @@ public final class ConfigEditorService: Sendable {
     }
 
     public func save(text: String, to item: ScannedItem, editBackupDir: URL? = nil) throws {
-        let validation = validate(text: text, format: item.rule.format)
+        let validation = validate(text: text, for: item)
         guard validation.isValid else {
             throw ConfigEditorError.invalidSyntax(validation.message ?? "Unknown syntax error")
         }
@@ -206,7 +212,8 @@ public final class ConfigEditorService: Sendable {
         try PathUtilities.atomicWrite(
             data: dataToWrite,
             to: item.resolvedURL,
-            plistDomain: item.rule.plistDomain
+            plistDomain: item.rule.plistDomain,
+            followSymlinks: true
         )
     }
 
@@ -234,20 +241,20 @@ public final class ConfigEditorService: Sendable {
         case .json:
             let existing: ConfigValue
             if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
-                let data = try Data(contentsOf: item.resolvedURL)
-                existing = try JSONCodec.parse(data)
+                let data = try PathUtilities.safeReadData(at: item.resolvedURL)
+                existing = try JSONCodec.parse(data, allowJSONC: item.rule.allowJSONC || tool.rule.category == .ide)
             } else {
                 existing = .object([:])
             }
             let pathSegments = extractor.keyPath.split(separator: ".").map(String.init) + [trimmedName]
             let updated = existing.setting(serverObject, atPathSegments: pathSegments)
             let outData = try JSONCodec.encode(updated, prettyPrinted: true)
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         case .toml:
             let existingText: String
             if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
-                existingText = try String(contentsOf: item.resolvedURL, encoding: .utf8)
+                existingText = try PathUtilities.safeReadString(at: item.resolvedURL)
             } else {
                 existingText = ""
             }
@@ -261,7 +268,7 @@ public final class ConfigEditorService: Sendable {
             guard let outData = updatedText.data(using: .utf8) else {
                 throw ConfigCodecError.invalidUTF8
             }
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         default:
             throw ConfigEditorError.unsupportedMCPFormat(extractor.format)
@@ -287,21 +294,21 @@ public final class ConfigEditorService: Sendable {
 
         switch extractor.format {
         case .json:
-            let data = try Data(contentsOf: item.resolvedURL)
-            let existing = try JSONCodec.parse(data)
+            let data = try PathUtilities.safeReadData(at: item.resolvedURL)
+            let existing = try JSONCodec.parse(data, allowJSONC: item.rule.allowJSONC || tool.rule.category == .ide)
             let pathSegments = extractor.keyPath.split(separator: ".").map(String.init) + [serverName]
             let updated = existing.removing(atPathSegments: pathSegments)
             let outData = try JSONCodec.encode(updated, prettyPrinted: true)
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         case .toml:
-            let existingText = try String(contentsOf: item.resolvedURL, encoding: .utf8)
+            let existingText = try PathUtilities.safeReadString(at: item.resolvedURL)
             let tablePath = extractor.keyPath.split(separator: ".").map(String.init) + [serverName]
             let updatedText = try TOMLSectionEditor.removeTableSection(in: existingText, tablePath: tablePath)
             guard let outData = updatedText.data(using: .utf8) else {
                 throw ConfigCodecError.invalidUTF8
             }
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         default:
             throw ConfigEditorError.unsupportedMCPFormat(extractor.format)
@@ -328,19 +335,19 @@ public final class ConfigEditorService: Sendable {
         let backupDir = editBackupDir ?? defaultEditBackupDirectory
         if tool.id == "claude-code", let item = tool.item(withId: "claude-json"), FileManager.default.fileExists(atPath: item.resolvedURL.path) {
             try createPreEditBackup(of: item.resolvedURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
-            let data = try Data(contentsOf: item.resolvedURL)
+            let data = try PathUtilities.safeReadData(at: item.resolvedURL)
             let existing = try JSONCodec.parse(data)
             let updated = existing.removing(atPathSegments: ["projects", projectPath])
             let outData = try JSONCodec.encode(updated, prettyPrinted: true)
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
         } else if tool.id == "codex", let item = tool.item(withId: "config-toml"), FileManager.default.fileExists(atPath: item.resolvedURL.path) {
             try createPreEditBackup(of: item.resolvedURL, toolId: tool.id, itemId: item.rule.id, backupDir: backupDir)
-            let existingText = try String(contentsOf: item.resolvedURL, encoding: .utf8)
+            let existingText = try PathUtilities.safeReadString(at: item.resolvedURL)
             let updatedText = try TOMLSectionEditor.removeTableSection(in: existingText, tablePath: ["projects", projectPath])
             guard let outData = updatedText.data(using: .utf8) else {
                 throw ConfigCodecError.invalidUTF8
             }
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
         } else {
             throw ConfigEditorError.missingTargetItem("projects[\(projectPath)] in \(tool.rule.name)")
         }
@@ -364,19 +371,19 @@ public final class ConfigEditorService: Sendable {
         case .json:
             let existing: ConfigValue
             if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
-                let data = try Data(contentsOf: item.resolvedURL)
-                existing = try JSONCodec.parse(data, allowJSONC: tool.rule.category == .ide)
+                let data = try PathUtilities.safeReadData(at: item.resolvedURL)
+                existing = try JSONCodec.parse(data, allowJSONC: item.rule.allowJSONC || tool.rule.category == .ide)
             } else {
                 existing = .object([:])
             }
             let segments = extractor.keyPath.split(separator: ".").map(String.init)
             let updated = existing.setting(value, atPathSegments: segments)
             let outData = try JSONCodec.encode(updated, prettyPrinted: true)
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         case .toml:
             let existingText = FileManager.default.fileExists(atPath: item.resolvedURL.path)
-                ? try String(contentsOf: item.resolvedURL, encoding: .utf8)
+                ? try PathUtilities.safeReadString(at: item.resolvedURL)
                 : ""
             let segments = extractor.keyPath.split(separator: ".").map(String.init)
             let updatedText: String
@@ -397,19 +404,19 @@ public final class ConfigEditorService: Sendable {
             guard let outData = updatedText.data(using: .utf8) else {
                 throw ConfigCodecError.invalidUTF8
             }
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, followSymlinks: true)
 
         case .plist:
             let existing: ConfigValue
             if FileManager.default.fileExists(atPath: item.resolvedURL.path) {
-                let data = try Data(contentsOf: item.resolvedURL)
+                let data = try PathUtilities.safeReadData(at: item.resolvedURL)
                 existing = try PlistCodec.parse(data)
             } else {
                 existing = .object([:])
             }
             let updated = existing.setting(value, atKeyPath: extractor.keyPath)
             let outData = try PlistCodec.encodeBinary(updated)
-            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, plistDomain: item.rule.plistDomain)
+            try PathUtilities.atomicWrite(data: outData, to: item.resolvedURL, plistDomain: item.rule.plistDomain, followSymlinks: true)
 
         default:
             throw ConfigEditorError.unsupportedMCPFormat(item.rule.format)
@@ -427,7 +434,7 @@ public final class ConfigEditorService: Sendable {
         guard let sourceItem = sourceTool.items.first(where: { $0.rule.kind == .rules && $0.rule.format == .markdown && $0.exists }) else {
             throw ConfigEditorError.missingTargetItem("Global instructions in \(sourceTool.rule.name)")
         }
-        let sourceText = try String(contentsOf: sourceItem.resolvedURL, encoding: .utf8)
+        let sourceText = try PathUtilities.safeReadString(at: sourceItem.resolvedURL)
         let backupDir = editBackupDir ?? defaultEditBackupDirectory
         let fm = FileManager.default
 
@@ -486,18 +493,22 @@ public final class ConfigEditorService: Sendable {
 
     private func createPreEditBackup(of url: URL, toolId: String, itemId: String, backupDir: URL) throws {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return }
+        let sym = PathUtilities.inspectSymlink(at: url)
+        let sourceURL = (sym.isSymlink && !sym.isBroken) ? url.resolvingSymlinksInPath() : url
+        guard fm.fileExists(atPath: sourceURL.path) else { return }
 
         try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let stamp = formatter.string(from: Date())
-        let filename = "\(stamp)-\(toolId)-\(itemId)-\(url.lastPathComponent)"
+        let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+        let sanitizedItemId = itemId.replacingOccurrences(of: "/", with: "_")
+        let filename = "\(stamp)-\(suffix)-\(toolId)-\(sanitizedItemId)-\(url.lastPathComponent)"
         let dest = backupDir.appendingPathComponent(filename)
         if fm.fileExists(atPath: dest.path) {
             try fm.removeItem(at: dest)
         }
-        try fm.copyItem(at: url, to: dest)
+        try fm.copyItem(at: sourceURL, to: dest)
     }
 }

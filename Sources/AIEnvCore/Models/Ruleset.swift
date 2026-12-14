@@ -106,6 +106,7 @@ public struct ConfigItemRule: Codable, Sendable, Equatable, Hashable, Identifiab
     public let path: String
     public let kind: ConfigItemKind
     public let format: ConfigFormat
+    public let allowJSONC: Bool
     public let excludePatterns: [String]
     public let volatileKeys: [String]
     public let plistDomain: String?
@@ -117,6 +118,7 @@ public struct ConfigItemRule: Codable, Sendable, Equatable, Hashable, Identifiab
         path: String,
         kind: ConfigItemKind,
         format: ConfigFormat,
+        allowJSONC: Bool = false,
         excludePatterns: [String] = [],
         volatileKeys: [String] = [],
         plistDomain: String? = nil,
@@ -127,6 +129,7 @@ public struct ConfigItemRule: Codable, Sendable, Equatable, Hashable, Identifiab
         self.path = path
         self.kind = kind
         self.format = format
+        self.allowJSONC = allowJSONC
         self.excludePatterns = excludePatterns
         self.volatileKeys = volatileKeys
         self.plistDomain = plistDomain
@@ -134,7 +137,7 @@ public struct ConfigItemRule: Codable, Sendable, Equatable, Hashable, Identifiab
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, label, path, kind, format, excludePatterns, volatileKeys, plistDomain, backupByDefault
+        case id, label, path, kind, format, allowJSONC, excludePatterns, volatileKeys, plistDomain, backupByDefault
     }
 
     public init(from decoder: Decoder) throws {
@@ -144,6 +147,7 @@ public struct ConfigItemRule: Codable, Sendable, Equatable, Hashable, Identifiab
         path = try c.decode(String.self, forKey: .path)
         kind = try c.decode(ConfigItemKind.self, forKey: .kind)
         format = try c.decode(ConfigFormat.self, forKey: .format)
+        allowJSONC = try c.decodeIfPresent(Bool.self, forKey: .allowJSONC) ?? false
         excludePatterns = try c.decodeIfPresent([String].self, forKey: .excludePatterns) ?? []
         volatileKeys = try c.decodeIfPresent([String].self, forKey: .volatileKeys) ?? []
         plistDomain = try c.decodeIfPresent(String.self, forKey: .plistDomain)

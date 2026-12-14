@@ -3,7 +3,6 @@ import SwiftUI
 
 struct OverviewView: View {
     @Bindable var store: AppStore
-    @State private var repairingIssue: DiagnosticIssue?
 
     private var scan: ScanResult? { store.scanResult }
 
@@ -11,16 +10,16 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 headerSection
+                if !store.recentChanges.isEmpty {
+                    recentChangesBanner
+                }
                 kpiCardsSection
-                diagnosticsSection
+                healthSummarySection
                 providerGridSection
             }
             .padding(24)
         }
         .navigationTitle("Overview")
-        .sheet(item: $repairingIssue) { issue in
-            DiagnosticRepairSheet(store: store, issue: issue)
-        }
     }
 
     private var headerSection: some View {
@@ -28,33 +27,73 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI Environment")
                     .font(.largeTitle.bold())
-                Text("Inspect fragmented settings, compare providers side-by-side, and manage safe snapshots.")
+                Text("Monitor global tools, inspect project harnesses, compare provider drift, and manage backups.")
                     .foregroundStyle(.secondary)
             }
             Spacer()
             HStack(spacing: 10) {
                 Button {
-                    store.selectedSection = .scopes
+                    store.openProject(tab: .structure)
                 } label: {
-                    Label("Scopes & Cleanup", systemImage: "square.stack.3d.up")
+                    Label("Projects", systemImage: "folder.badge.gearshape")
                 }
                 .buttonStyle(.bordered)
 
                 Button {
-                    store.selectedSection = .discover
+                    store.openCompare(tab: .mcp)
                 } label: {
-                    Label("Discover Trends", systemImage: "flame")
+                    Label("Compare & Sync", systemImage: "rectangle.split.3x1")
                 }
                 .buttonStyle(.bordered)
 
                 Button {
-                    store.selectedSection = .compare
+                    store.openCleanup(subTab: .diagnostics)
                 } label: {
-                    Label("Compare Providers", systemImage: "rectangle.split.3x1")
+                    Label("Cleanup & Instructions", systemImage: "shield.checkered")
                 }
                 .buttonStyle(.borderedProminent)
             }
         }
+    }
+
+    private var recentChangesBanner: some View {
+        let actionable = store.recentChanges.filter { $0.changeType != .removed }
+        let itemsToAssess = actionable.isEmpty ? store.recentChanges : actionable
+
+        return HStack(spacing: 12) {
+            Image(systemName: "bolt.badge.clock.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Watcher detected \(store.recentChanges.count) recent configuration change(s)")
+                    .font(.headline)
+                Text(store.recentChanges.prefix(3).map { "\($0.toolName): \($0.name)" }.joined(separator: " • "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("Dismiss") {
+                store.dismissRecentChanges()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                Task { await store.assessDetectedChanges(itemsToAssess) }
+            } label: {
+                Label("Audit Changes", systemImage: "sparkles")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(store.detectedCLIs.isEmpty || store.isAssessing)
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+        )
     }
 
     private var kpiCardsSection: some View {
@@ -63,8 +102,9 @@ struct OverviewView: View {
         let mcpCount = (scan?.mcpServers.count ?? 0) + store.projectScopeResult.totalProjectMCPs
         let mcpUniqueCount = Set((scan?.mcpServers.map(\.name) ?? []) + store.projectScopeResult.projects.flatMap(\.mcpServers).map(\.name)).count
         let dupCount = store.centralizationReport.identicalDuplicateCount + store.centralizationReport.divergedDuplicateCount
-        let projectCount = store.projectScopeResult.activeProjects.count
-        let issueCount = store.allDiagnostics.count
+        let activeProjects = store.projectScopeResult.activeProjects.count
+        let totalProjects = store.projectScopeResult.projects.count
+        let projectIssues = store.projectScopeResult.projects.filter(\.hasConflictsOrErrors).count
         let latestSnap = store.snapshots.first
 
         return LazyVGrid(columns: [
@@ -75,141 +115,148 @@ struct OverviewView: View {
             GridItem(.flexible(), spacing: 14)
         ], spacing: 14) {
             KPICard(
+                title: "Projects",
+                value: "\(activeProjects) / \(totalProjects)",
+                subtitle: projectIssues == 0 ? "All projects clean" : "\(projectIssues) need attention",
+                symbol: "folder.badge.gearshape",
+                tint: projectIssues == 0 ? .blue : .orange
+            )
+            .onTapGesture { store.openProject(tab: .structure) }
+
+            KPICard(
                 title: "Detected Tools",
                 value: "\(detectedCount) / \(totalRulesetCount)",
-                subtitle: "\(projectCount) project(s) scanned",
+                subtitle: "\(store.instructionInventory.documents.count) global instruction docs",
                 symbol: "cpu",
-                tint: .blue
+                tint: .indigo
             )
-            .onTapGesture { store.selectedSection = .tools }
+            .onTapGesture {
+                store.selectedEnvironmentTab = .tools
+                store.selectedSection = .environment
+            }
 
             KPICard(
                 title: "MCP Servers",
                 value: "\(mcpUniqueCount)",
-                subtitle: "\(mcpCount) User + Project",
+                subtitle: "\(mcpCount) User + Project entries",
                 symbol: "point.3.connected.trianglepath.dotted",
                 tint: .purple
             )
-            .onTapGesture { store.selectedSection = .compare }
+            .onTapGesture { store.openCompare(tab: .mcp) }
 
             KPICard(
                 title: "Skill Duplicates",
                 value: "\(dupCount)",
-                subtitle: dupCount == 0 ? "All centralized" : "Ready to centralize",
+                subtitle: dupCount == 0 ? "All centralized" : "Review in Cleanup",
                 symbol: "square.stack.3d.down.right",
                 tint: dupCount == 0 ? .teal : .orange
             )
-            .onTapGesture { store.selectedSection = .scopes }
-
-            KPICard(
-                title: "Diagnostics",
-                value: "\(issueCount)",
-                subtitle: issueCount == 0 ? "All healthy" : "User & Project issues",
-                symbol: issueCount == 0 ? "checkmark.shield" : "exclamationmark.triangle",
-                tint: issueCount == 0 ? .green : .orange
-            )
-            .onTapGesture { store.selectedSection = .scopes }
+            .onTapGesture { store.openCleanup(subTab: .centralize) }
 
             KPICard(
                 title: "Backups",
                 value: "\(store.snapshots.count)",
                 subtitle: latestSnap.map { "Latest: \($0.manifest.label)" } ?? "No snapshots yet",
                 symbol: "externaldrive",
-                tint: .indigo
+                tint: .green
             )
-            .onTapGesture { store.selectedSection = .backups }
+            .onTapGesture { store.openSettings(.backups) }
         }
     }
 
-    @ViewBuilder
-    private var diagnosticsSection: some View {
-        let diagnostics = store.allDiagnostics
-        VStack(alignment: .leading, spacing: 12) {
+    private var healthSummarySection: some View {
+        let userIssues = store.userDiagnostics
+        let projectIssues = store.projectScopeResult.diagnostics
+        let totalIssues = userIssues.count + projectIssues.count
+        let staleProjects = store.projectScopeResult.staleProjects.count
+        let dupCount = store.centralizationReport.identicalDuplicateCount + store.centralizationReport.divergedDuplicateCount
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Health, Drift & Cleanup Diagnostics")
+                Text("Environment Health Summary")
                     .font(.title3.weight(.semibold))
                 Spacer()
-                if !diagnostics.isEmpty {
-                    Button("Open Cleanup Center") {
-                        store.selectedSection = .scopes
+                if !projectIssues.isEmpty || staleProjects > 0 {
+                    Button("Inspect Projects") {
+                        let firstProblem = store.projectScopeResult.projects.first(where: \.hasConflictsOrErrors)
+                        store.openProject(firstProblem?.path, tab: .assess)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                Button("Open Cleanup & Instructions") {
+                    store.openCleanup(subTab: userIssues.isEmpty && dupCount > 0 ? .centralize : .diagnostics)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
 
-            if !diagnostics.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(diagnostics) { issue in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: iconName(for: issue.severity))
-                                .foregroundStyle(color(for: issue.severity))
-                                .font(.title3)
-                                .padding(.top, 2)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(issue.title)
-                                        .font(.headline)
-                                    Text(issue.scopeLabel ?? "User")
-                                        .font(.caption)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background((issue.projectPath == nil ? Color.blue : Color.orange).opacity(0.16), in: Capsule())
-                                    Text(issue.toolName)
-                                        .font(.caption)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary, in: Capsule())
-                                }
-                                Text(issue.detail)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                if let path = issue.path {
-                                    Text(path)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            Spacer()
-                            HStack(spacing: 8) {
-                                Button("Analyze & Fix") {
-                                    repairingIssue = issue
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-
-                                Button("Inspect") {
-                                    if issue.toolName == "Cross-Provider MCP" {
-                                        store.selectedSection = .compare
-                                    } else if issue.projectPath != nil {
-                                        store.selectedSection = .scopes
-                                    } else {
-                                        store.openTool(issue.toolId)
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        }
-                        .padding(12)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(color(for: issue.severity).opacity(0.25), lineWidth: 1)
-                        )
-                    }
-                }
-            } else {
+            if totalIssues == 0 && dupCount == 0 {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
-                    Text("No syntax errors, broken symlinks, broken MCPs, stale project entries, or drift detected.")
+                    Text("No syntax errors, broken symlinks, broken MCPs, stale project entries, or duplicate skills detected.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        StatusBadge(text: "User Issues: \(userIssues.count)", color: userIssues.isEmpty ? .green : .orange)
+                        StatusBadge(text: "Project Issues: \(projectIssues.count)", color: projectIssues.isEmpty ? .green : .orange)
+                        if staleProjects > 0 {
+                            StatusBadge(text: "Missing Folders: \(staleProjects)", color: .red)
+                        }
+                        if dupCount > 0 {
+                            StatusBadge(text: "Duplicate Skills: \(dupCount)", color: .orange)
+                        }
+                        Spacer()
+                    }
+
+                    ForEach(store.allDiagnostics.prefix(3)) { issue in
+                        Button {
+                            if let projPath = issue.projectPath {
+                                store.openProject(projPath, tab: .assess)
+                            } else {
+                                store.openCleanup(subTab: .diagnostics)
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: iconName(for: issue.severity))
+                                    .foregroundStyle(color(for: issue.severity))
+                                Text(issue.title)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                StatusBadge(text: issue.scopeLabel ?? "User", color: issue.projectPath == nil ? .blue : .orange)
+                                Spacer()
+                                Text(issue.projectPath != nil ? "Open Project Assess" : "Open Cleanup")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 4)
+                    }
+
+                    if totalIssues > 3 {
+                        Text("+\(totalIssues - 3) more issue(s) available in Cleanup & Instructions or Projects.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.orange.opacity(0.25), lineWidth: 1)
+                )
             }
         }
     }
@@ -259,6 +306,11 @@ struct OverviewView: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
+                                        if tool.errorCount > 0 {
+                                            Image(systemName: "exclamationmark.triangle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                        }
                                         Image(systemName: "chevron.right")
                                             .font(.caption)
                                             .foregroundStyle(.tertiary)

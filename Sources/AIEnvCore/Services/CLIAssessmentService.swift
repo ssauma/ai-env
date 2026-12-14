@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct CLIInvocation: Sendable, Equatable {
@@ -128,17 +129,16 @@ public final class CLIAssessmentService: Sendable {
         proc.standardOutput = pipe
         proc.standardError = pipe
         proc.standardInput = FileHandle.nullDevice
+        let sema = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in sema.signal() }
         do {
             try proc.run()
-            let deadline = Date().addingTimeInterval(2.0)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if proc.isRunning {
+            if sema.wait(timeout: .now() + 2.0) == .timedOut {
                 proc.terminate()
+                _ = sema.wait(timeout: .now() + 0.3)
                 return "detected"
             }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
             let text = String(data: data, encoding: .utf8) ?? ""
             let firstLine = text
                 .components(separatedBy: .newlines)
@@ -158,18 +158,17 @@ public final class CLIAssessmentService: Sendable {
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
         proc.standardInput = FileHandle.nullDevice
+        let sema = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in sema.signal() }
         do {
             try proc.run()
-            let deadline = Date().addingTimeInterval(2.0)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if proc.isRunning {
+            if sema.wait(timeout: .now() + 2.0) == .timedOut {
                 proc.terminate()
+                _ = sema.wait(timeout: .now() + 0.3)
                 return nil
             }
             guard proc.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
             let lines = (String(data: data, encoding: .utf8) ?? "")
                 .components(separatedBy: .newlines)
                 .dropFirst()
@@ -421,76 +420,14 @@ public final class CLIAssessmentService: Sendable {
 
     public func parseAssessmentOutput(_ rawOutput: String) -> AssessmentReport {
         let trimmed = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let decoder = JSONDecoder()
-
-        if let data = trimmed.data(using: .utf8),
-           let direct = try? decoder.decode(AssessmentReport.self, from: data) {
-            return direct
-        }
-
-        if let fenced = extractFencedJSON(from: trimmed),
-           let data = fenced.data(using: .utf8),
-           let parsed = try? decoder.decode(AssessmentReport.self, from: data) {
+        if let parsed = JSONCodec.decodeFlexible(trimmed, as: AssessmentReport.self) {
             return parsed
         }
-
-        if let balanced = extractFirstJSONObject(from: trimmed),
-           let data = balanced.data(using: .utf8),
-           let parsed = try? decoder.decode(AssessmentReport.self, from: data) {
-            return parsed
-        }
-
         return AssessmentReport(
             overallScore: nil,
             summary: "CLI returned unstructured markdown output.",
             rawMarkdownFallback: trimmed
         )
-    }
-
-    private func extractFencedJSON(from text: String) -> String? {
-        let pattern = #"```(?:json)?\s*\n([\s\S]*?)\n```"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              let innerRange = Range(match.range(at: 1), in: text) else {
-            return nil
-        }
-        return String(text[innerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func extractFirstJSONObject(from text: String) -> String? {
-        guard let start = text.firstIndex(of: "{") else { return nil }
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var idx = start
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                } else if ch == "{" {
-                    depth += 1
-                } else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...idx])
-                    }
-                }
-            }
-            idx = text.index(after: idx)
-        }
-        return nil
     }
 
     // MARK: - Persistence
@@ -559,83 +496,251 @@ public final class CLIAssessmentService: Sendable {
     // MARK: - Live Process Runner
 
     public static let liveProcessExecutor: CLIProcessExecutor = { invocation, timeoutSeconds in
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+        try await runProcessAsync(
+            executable: invocation.executable,
+            arguments: invocation.arguments,
+            workingDirectory: invocation.workingDirectory,
+            environment: nil,
+            standardInput: invocation.standardInput,
+            timeoutSeconds: timeoutSeconds,
+            timeoutError: { CLIAssessmentError.timedOut(seconds: $0) }
+        )
+    }
+
+    public static func runProcessAsync(
+        executable: String,
+        arguments: [String],
+        workingDirectory: URL?,
+        environment: [String: String]? = nil,
+        standardInput: String? = nil,
+        timeoutSeconds: TimeInterval,
+        timeoutError: @escaping @Sendable (TimeInterval) -> Error
+    ) async throws -> CLIProcessOutput {
+        final class ProcessRunState: @unchecked Sendable {
+            private let lock = NSLock()
+            var process: Process?
+            var continuation: CheckedContinuation<CLIProcessOutput, Error>?
+            var didResume = false
+            var didTimeout = false
+            var didCancel = false
+            var timeoutWorkItem: DispatchWorkItem?
+            var forceKillWorkItem: DispatchWorkItem?
+
+            func attach(process: Process, continuation: CheckedContinuation<CLIProcessOutput, Error>) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if didCancel || Task.isCancelled {
+                    didCancel = true
+                    return false
+                }
+                self.process = process
+                self.continuation = continuation
+                return true
+            }
+
+            func launchIfNotCancelled(_ body: () throws -> Void) -> Error? {
+                lock.lock()
+                defer { lock.unlock() }
+                if didCancel || didResume || Task.isCancelled {
+                    didCancel = true
+                    return CancellationError()
+                }
+                do {
+                    try body()
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+
+            func scheduleTimeouts(
+                seconds: TimeInterval,
+                timeoutError: @escaping @Sendable (TimeInterval) -> Error
+            ) {
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.lock.lock()
+                    if self.didResume {
+                        self.lock.unlock()
+                        return
+                    }
+                    self.didTimeout = true
+                    let proc = self.process
+                    self.lock.unlock()
+
+                    if let proc, proc.isRunning {
+                        proc.terminate()
+                        // Fallback if child ignores SIGTERM
+                        let forceItem = DispatchWorkItem { [weak self] in
+                            guard let self else { return }
+                            if let p = self.currentProcess(), p.isRunning {
+                                kill(p.processIdentifier, SIGKILL)
+                            }
+                            self.finish(with: .failure(timeoutError(seconds)))
+                        }
+                        self.lock.lock()
+                        self.forceKillWorkItem = forceItem
+                        self.lock.unlock()
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0, execute: forceItem)
+                    } else {
+                        self.finish(with: .failure(timeoutError(seconds)))
+                    }
+                }
+                lock.lock()
+                timeoutWorkItem = item
+                lock.unlock()
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + max(0.05, seconds), execute: item)
+            }
+
+            func cancel() {
+                lock.lock()
+                didCancel = true
+                let proc = process
+                let alreadyResumed = didResume
+                lock.unlock()
+
+                if let proc, proc.isRunning {
+                    proc.terminate()
+                }
+                if !alreadyResumed {
+                    finish(with: .failure(CancellationError()))
+                }
+            }
+
+            func currentStatus() -> (didTimeout: Bool, didCancel: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (didTimeout, didCancel)
+            }
+
+            func currentProcess() -> Process? {
+                lock.lock()
+                defer { lock.unlock() }
+                return process
+            }
+
+            func finish(with result: Result<CLIProcessOutput, Error>) {
+                lock.lock()
+                guard !didResume else {
+                    lock.unlock()
+                    return
+                }
+                didResume = true
+                timeoutWorkItem?.cancel()
+                timeoutWorkItem = nil
+                forceKillWorkItem?.cancel()
+                forceKillWorkItem = nil
+                let cont = continuation
+                continuation = nil
+                process = nil
+                lock.unlock()
+
+                cont?.resume(with: result)
+            }
+        }
+
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+
+        if Task.isCancelled {
+            throw CancellationError()
+        }
+
+        let state = ProcessRunState()
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
                 let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: invocation.executable)
-                proc.arguments = invocation.arguments
-                proc.currentDirectoryURL = invocation.workingDirectory
+                proc.executableURL = URL(fileURLWithPath: executable)
+                proc.arguments = arguments
+                if let workingDirectory {
+                    proc.currentDirectoryURL = workingDirectory
+                }
+                if let environment {
+                    proc.environment = environment
+                }
 
                 let stdoutPipe = Pipe()
                 let stderrPipe = Pipe()
                 proc.standardOutput = stdoutPipe
                 proc.standardError = stderrPipe
 
-                let stdinPipe = Pipe()
-                if invocation.standardInput != nil {
-                    proc.standardInput = stdinPipe
+                let stdinPipe: Pipe?
+                if standardInput != nil {
+                    let pipe = Pipe()
+                    _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    proc.standardInput = pipe
+                    stdinPipe = pipe
                 } else {
                     proc.standardInput = FileHandle.nullDevice
+                    stdinPipe = nil
                 }
 
-                do {
-                    try proc.run()
-                } catch {
-                    continuation.resume(throwing: error)
+                guard state.attach(process: proc, continuation: continuation) else {
+                    continuation.resume(throwing: CancellationError())
                     return
                 }
 
-                if let input = invocation.standardInput, let inputData = input.data(using: .utf8) {
-                    stdinPipe.fileHandleForWriting.write(inputData)
-                    try? stdinPipe.fileHandleForWriting.close()
-                }
-
-                let group = DispatchGroup()
-                final class DataBox: @unchecked Sendable {
-                    var data = Data()
-                }
+                let ioGroup = DispatchGroup()
                 let outBox = DataBox()
                 let errBox = DataBox()
 
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
+                ioGroup.enter()
+                ioGroup.enter()
 
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-
-                let deadline = Date().addingTimeInterval(timeoutSeconds)
-                var didTimeout = false
-                while proc.isRunning {
-                    if Date() >= deadline {
-                        didTimeout = true
-                        proc.terminate()
-                        break
+                proc.terminationHandler = { terminatedProc in
+                    let exitCode = terminatedProc.terminationStatus
+                    ioGroup.notify(queue: .global(qos: .utility)) {
+                        let status = state.currentStatus()
+                        if status.didCancel {
+                            state.finish(with: .failure(CancellationError()))
+                        } else if status.didTimeout {
+                            state.finish(with: .failure(timeoutError(timeoutSeconds)))
+                        } else {
+                            let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
+                            let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
+                            state.finish(with: .success(CLIProcessOutput(
+                                exitCode: exitCode,
+                                stdout: stdout,
+                                stderr: stderr
+                            )))
+                        }
                     }
-                    Thread.sleep(forTimeInterval: 0.05)
                 }
 
-                proc.waitUntilExit()
-                _ = group.wait(timeout: .now() + 2.0)
-
-                if didTimeout {
-                    continuation.resume(throwing: CLIAssessmentError.timedOut(seconds: timeoutSeconds))
+                if let launchError = state.launchIfNotCancelled({ try proc.run() }) {
+                    ioGroup.leave()
+                    ioGroup.leave()
+                    state.finish(with: .failure(launchError))
                     return
                 }
 
-                let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
-                let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
-                continuation.resume(returning: CLIProcessOutput(
-                    exitCode: proc.terminationStatus,
-                    stdout: stdout,
-                    stderr: stderr
-                ))
+                DispatchQueue.global(qos: .utility).async {
+                    outBox.data = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
+                    ioGroup.leave()
+                }
+
+                DispatchQueue.global(qos: .utility).async {
+                    errBox.data = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+                    ioGroup.leave()
+                }
+
+                state.scheduleTimeouts(seconds: timeoutSeconds, timeoutError: timeoutError)
+
+                if let stdinPipe, let input = standardInput, let inputData = input.data(using: .utf8) {
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        do {
+                            try stdinPipe.fileHandleForWriting.write(contentsOf: inputData)
+                        } catch {
+                            // Process may exit before consuming all stdin; ignore EPIPE without raising Obj-C exception.
+                        }
+                        try? stdinPipe.fileHandleForWriting.close()
+                    }
+                }
             }
+        } onCancel: {
+            state.cancel()
         }
     }
 }

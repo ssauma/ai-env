@@ -284,7 +284,10 @@ public enum JSONCodec {
 
     /// Strips `//` line comments, `/* */` block comments, and trailing commas outside string literals.
     public static func stripJSONC(_ text: String) -> String {
-        let chars = Array(text)
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let chars = Array(normalized)
         var stripped: [Character] = []
         stripped.reserveCapacity(chars.count)
 
@@ -408,8 +411,9 @@ public enum JSONCodec {
         return str + "\n"
     }
 
-    public static func validate(_ text: String) -> SyntaxValidationResult {
-        guard let data = text.data(using: .utf8) else {
+    public static func validate(_ text: String, allowJSONC: Bool = false) -> SyntaxValidationResult {
+        let source = allowJSONC ? stripJSONC(text) : text
+        guard let data = source.data(using: .utf8) else {
             return SyntaxValidationResult(isValid: false, message: "Invalid UTF-8 encoding")
         }
         do {
@@ -419,6 +423,88 @@ public enum JSONCodec {
             let line = extractLineNumber(from: nsError.localizedDescription)
             return SyntaxValidationResult(isValid: false, message: nsError.localizedDescription, line: line)
         }
+    }
+
+    /// Extracts the first balanced JSON object `{ ... }` from raw or markdown-fenced text.
+    public static func extractFirstJSONObject(from text: String) -> String? {
+        if let fenced = extractFencedJSON(from: text) {
+            if let balancedInFence = scanBalancedJSONObject(in: fenced) {
+                return balancedInFence
+            }
+        }
+        return scanBalancedJSONObject(in: text)
+    }
+
+    /// Decodes `type` from direct JSON, fenced ```json blocks, or the first balanced `{ ... }` object.
+    public static func decodeFlexible<T: Decodable>(_ rawOutput: String, as type: T.Type) -> T? {
+        let trimmed = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let decoder = JSONDecoder()
+
+        if let data = trimmed.data(using: .utf8),
+           let direct = try? decoder.decode(T.self, from: data) {
+            return direct
+        }
+
+        if let fenced = extractFencedJSON(from: trimmed),
+           let data = fenced.data(using: .utf8),
+           let parsed = try? decoder.decode(T.self, from: data) {
+            return parsed
+        }
+
+        if let extracted = extractFirstJSONObject(from: trimmed),
+           let data = extracted.data(using: .utf8),
+           let parsed = try? decoder.decode(T.self, from: data) {
+            return parsed
+        }
+
+        return nil
+    }
+
+    private static func extractFencedJSON(from text: String) -> String? {
+        let pattern = #"```(?:json|jsonc)?\s*\n([\s\S]*?)\n```"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              let innerRange = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
+        return String(text[innerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func scanBalancedJSONObject(in text: String) -> String? {
+        guard let start = text.firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var idx = start
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    depth += 1
+                } else if ch == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        return String(text[start...idx])
+                    }
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
     }
 
     private static func extractLineNumber(from message: String) -> Int? {
@@ -524,5 +610,318 @@ public enum PlistCodec {
             return Int(message[numRange])
         }
         return nil
+    }
+}
+
+/// Deterministic lightweight YAML syntax validator for project and tool YAML configs (e.g. `.aider.conf.yml`, `.continue/config.yaml`).
+public enum YAMLValidator {
+    public static func validate(_ text: String) -> SyntaxValidationResult {
+        guard text.data(using: .utf8) != nil else {
+            return SyntaxValidationResult(isValid: false, message: "Invalid UTF-8 encoding")
+        }
+
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+
+        var inSingleQuote = false
+        var inDoubleQuote = false
+        var quoteStartLine: Int?
+        var flowStack: [(char: Character, line: Int)] = []
+        var blockScalarBaseIndent: Int?
+        var blockScalarContentIndent: Int?
+        var lastStructuralIndent: Int = -1
+
+        for (index, rawLine) in lines.enumerated() {
+            let lineNum = index + 1
+
+            // Check leading tabs outside multiline quoted strings or block scalars
+            if !inSingleQuote && !inDoubleQuote {
+                var leadingTabs = false
+                var indentCount = 0
+                for ch in rawLine {
+                    if ch == " " {
+                        indentCount += 1
+                    } else if ch == "\t" {
+                        leadingTabs = true
+                        break
+                    } else {
+                        break
+                    }
+                }
+
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
+                if let baseIndent = blockScalarBaseIndent {
+                    if trimmed.isEmpty {
+                        continue
+                    }
+                    if indentCount > baseIndent {
+                        if let contentIndent = blockScalarContentIndent {
+                            if indentCount >= contentIndent {
+                                continue
+                            }
+                        } else {
+                            blockScalarContentIndent = indentCount
+                            continue
+                        }
+                    }
+                    // Exited block scalar
+                    blockScalarBaseIndent = nil
+                    blockScalarContentIndent = nil
+                }
+
+                if leadingTabs {
+                    return SyntaxValidationResult(
+                        isValid: false,
+                        message: "Tabs are not allowed for YAML indentation.",
+                        line: lineNum
+                    )
+                }
+
+                if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                    continue
+                }
+
+                // Document start/end markers at top level
+                if flowStack.isEmpty && (trimmed == "---" || trimmed == "..." || trimmed.hasPrefix("--- ") || trimmed.hasPrefix("... ")) {
+                    lastStructuralIndent = -1
+                    continue
+                }
+
+                let prevFlowDepth = flowStack.count
+                // Scan characters on this line for quotes, comments, and flow brackets
+                let scanResult = scanLineState(
+                    rawLine,
+                    lineNum: lineNum,
+                    inSingleQuote: &inSingleQuote,
+                    inDoubleQuote: &inDoubleQuote,
+                    quoteStartLine: &quoteStartLine,
+                    flowStack: &flowStack
+                )
+                if !scanResult.isValid {
+                    return scanResult
+                }
+
+                // If inside an open quote or flow collection (before or after), skip key-value structure check
+                if inSingleQuote || inDoubleQuote || prevFlowDepth > 0 || !flowStack.isEmpty {
+                    continue
+                }
+
+                // Strip trailing comment outside quotes to inspect structural content
+                let codePart = stripTrailingComment(from: trimmed)
+                if codePart.isEmpty {
+                    continue
+                }
+
+                // Check for block scalar indicator at end of value (`|`, `>`, `|-`, `|+`, `>-`, `>+`, `|2`, etc.)
+                if isBlockScalarStart(codePart) {
+                    blockScalarBaseIndent = indentCount
+                    blockScalarContentIndent = nil
+                }
+
+                // Validate structural line form (list item, mapping key: value, or indented plain scalar continuation)
+                let isListItem = codePart == "-" || codePart.hasPrefix("- ")
+                let hasMappingColon = containsYAMLMappingColon(codePart)
+                let isFlowLiteral = (codePart.hasPrefix("[") && codePart.hasSuffix("]"))
+                    || (codePart.hasPrefix("{") && codePart.hasSuffix("}"))
+
+                if isListItem || hasMappingColon || isFlowLiteral {
+                    lastStructuralIndent = indentCount
+                } else if lastStructuralIndent >= 0 && indentCount > lastStructuralIndent {
+                    // Multiline plain scalar continuation indented deeper than its key/list entry
+                    continue
+                } else {
+                    return SyntaxValidationResult(
+                        isValid: false,
+                        message: "Invalid YAML syntax: expected 'key: value' mapping or '-' sequence item.",
+                        line: lineNum
+                    )
+                }
+            } else {
+                // Continuing a multiline quoted string
+                let scanResult = scanLineState(
+                    rawLine,
+                    lineNum: lineNum,
+                    inSingleQuote: &inSingleQuote,
+                    inDoubleQuote: &inDoubleQuote,
+                    quoteStartLine: &quoteStartLine,
+                    flowStack: &flowStack
+                )
+                if !scanResult.isValid {
+                    return scanResult
+                }
+            }
+        }
+
+        if inSingleQuote || inDoubleQuote {
+            return SyntaxValidationResult(
+                isValid: false,
+                message: "Unterminated quoted string in YAML.",
+                line: quoteStartLine
+            )
+        }
+
+        if let unclosed = flowStack.last {
+            return SyntaxValidationResult(
+                isValid: false,
+                message: "Unclosed '\(unclosed.char)' in YAML flow collection.",
+                line: unclosed.line
+            )
+        }
+
+        return .valid
+    }
+
+    private static func scanLineState(
+        _ line: String,
+        lineNum: Int,
+        inSingleQuote: inout Bool,
+        inDoubleQuote: inout Bool,
+        quoteStartLine: inout Int?,
+        flowStack: inout [(char: Character, line: Int)]
+    ) -> SyntaxValidationResult {
+        let chars = Array(line)
+        var i = 0
+        var escaped = false
+
+        while i < chars.count {
+            let ch = chars[i]
+            if inDoubleQuote {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inDoubleQuote = false
+                    quoteStartLine = nil
+                }
+                i += 1
+                continue
+            }
+            if inSingleQuote {
+                if ch == "'" {
+                    if i + 1 < chars.count && chars[i + 1] == "'" {
+                        i += 2
+                        continue
+                    }
+                    inSingleQuote = false
+                    quoteStartLine = nil
+                }
+                i += 1
+                continue
+            }
+
+            // Comment starts when `#` is at start of line or preceded by whitespace
+            if ch == "#" && (i == 0 || chars[i - 1] == " " || chars[i - 1] == "\t") {
+                break
+            }
+
+            if ch == "\"" {
+                inDoubleQuote = true
+                quoteStartLine = lineNum
+            } else if ch == "'" {
+                inSingleQuote = true
+                quoteStartLine = lineNum
+            } else if ch == "[" || ch == "{" {
+                flowStack.append((ch, lineNum))
+            } else if ch == "]" {
+                guard let last = flowStack.last, last.char == "[" else {
+                    return SyntaxValidationResult(
+                        isValid: false,
+                        message: "Unexpected ']' without matching '['.",
+                        line: lineNum
+                    )
+                }
+                flowStack.removeLast()
+            } else if ch == "}" {
+                guard let last = flowStack.last, last.char == "{" else {
+                    return SyntaxValidationResult(
+                        isValid: false,
+                        message: "Unexpected '}' without matching '{'.",
+                        line: lineNum
+                    )
+                }
+                flowStack.removeLast()
+            }
+
+            i += 1
+        }
+        return .valid
+    }
+
+    private static func stripTrailingComment(from line: String) -> String {
+        let chars = Array(line)
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+
+        for i in chars.indices {
+            let ch = chars[i]
+            if inDouble {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inDouble = false
+                }
+            } else if inSingle {
+                if ch == "'" {
+                    inSingle = false
+                }
+            } else {
+                if ch == "#" && (i == 0 || chars[i - 1] == " " || chars[i - 1] == "\t") {
+                    return String(chars[..<i]).trimmingCharacters(in: .whitespaces)
+                } else if ch == "\"" {
+                    inDouble = true
+                } else if ch == "'" {
+                    inSingle = true
+                }
+            }
+        }
+        return line.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func isBlockScalarStart(_ codePart: String) -> Bool {
+        // Matches `key: |`, `key: >-`, `- |`, `key: |2+`, etc.
+        let pattern = #"(?:^-\s*|:\s+)[|>][+-]?\d*[+-]?$"#
+        return codePart.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func containsYAMLMappingColon(_ codePart: String) -> Bool {
+        let chars = Array(codePart)
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+
+        for i in chars.indices {
+            let ch = chars[i]
+            if inDouble {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inDouble = false
+                }
+            } else if inSingle {
+                if ch == "'" {
+                    inSingle = false
+                }
+            } else {
+                if ch == "\"" {
+                    inDouble = true
+                } else if ch == "'" {
+                    inSingle = true
+                } else if ch == ":" {
+                    let isLast = (i == chars.count - 1)
+                    let nextIsSpace = !isLast && (chars[i + 1] == " " || chars[i + 1] == "\t")
+                    if (isLast || nextIsSpace) && i > 0 {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 }

@@ -263,7 +263,7 @@ struct AssessView: View {
                 }
                 .frame(maxWidth: 420)
 
-                TextField("Optional focus notes (e.g. '한국어로 간결하게, 중복 룰 통합')", text: $customNotes)
+                TextField("Optional focus notes (e.g. 'Keep concise, merge duplicate rules')", text: $customNotes)
                     .textFieldStyle(.roundedBorder)
             }
         }
