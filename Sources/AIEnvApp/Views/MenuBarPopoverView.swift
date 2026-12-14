@@ -13,7 +13,6 @@ enum MenuBarIconRenderer {
             let cx = rect.midX
             let cy = rect.midY
 
-            // Outer tilted squircle/diamond border matching AIEnv logo
             let boxSize: CGFloat = 10.6
             let square = NSRect(x: -boxSize / 2, y: -boxSize / 2, width: boxSize, height: boxSize)
             let framePath = NSBezierPath(roundedRect: square, xRadius: 2.6, yRadius: 2.6)
@@ -23,7 +22,6 @@ enum MenuBarIconRenderer {
             framePath.lineWidth = 1.35
             framePath.stroke()
 
-            // Centered 4-point AI spark inside
             let r: CGFloat = 4.2
             let c: CGFloat = 1.05
             let spark = NSBezierPath()
@@ -51,7 +49,6 @@ enum MenuBarIconRenderer {
             spark.close()
             spark.fill()
 
-            // Orbiting corner dots
             let dotR: CGFloat = 1.15
             let dotPositions = [
                 NSPoint(x: cx - 5.2, y: cy + 5.0),
@@ -88,18 +85,16 @@ struct MenuBarPopoverView: View {
 
             if store.allDiagnostics.count > 0 || store.centralizationReport.identicalDuplicateCount > 0 {
                 Divider()
-                quickCleanupSection
+                healthSummaryRow
             }
 
             Divider()
             quickNavigationGrid
             Divider()
-            residencyTogglesSection
-            Divider()
             footerSection
         }
         .padding(14)
-        .frame(width: 348)
+        .frame(width: 344)
         .task {
             await store.ensureInitialScanLoaded()
             if selectedAssessCLIId.isEmpty, let first = store.detectedCLIs.first {
@@ -149,7 +144,7 @@ struct MenuBarPopoverView: View {
             Button {
                 Task { await store.refreshAll(detectChanges: true) }
             } label: {
-                if store.isBusy {
+                if store.isActivityInProgress {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "arrow.clockwise")
@@ -158,7 +153,7 @@ struct MenuBarPopoverView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .help("Rescan configurations now")
-            .disabled(store.isBusy)
+            .disabled(store.isActivityInProgress)
 
             Button("Open") {
                 openMainWindow()
@@ -176,20 +171,21 @@ struct MenuBarPopoverView: View {
         let issues = store.allDiagnostics.count
 
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-            MiniStatTile(title: "Tools", value: "\(toolsCount)/\(totalTools)", tint: .blue) {
-                store.selectedSection = .tools
+            MiniStatTile(title: "Projects", value: "\(activeProjects)", tint: .blue) {
+                store.openProject(tab: .structure)
                 openMainWindow()
             }
-            MiniStatTile(title: "Projects", value: "\(activeProjects)", tint: .orange) {
-                store.selectedSection = .scopes
+            MiniStatTile(title: "Tools", value: "\(toolsCount)/\(totalTools)", tint: .indigo) {
+                store.selectedEnvironmentTab = .tools
+                store.selectedSection = .environment
                 openMainWindow()
             }
             MiniStatTile(title: "Skill Dupes", value: "\(dupes)", tint: dupes > 0 ? .orange : .teal) {
-                store.selectedSection = .scopes
+                store.openCleanup(subTab: .centralize)
                 openMainWindow()
             }
             MiniStatTile(title: "Diagnostics", value: "\(issues)", tint: issues > 0 ? .red : .green) {
-                store.selectedSection = .scopes
+                store.openCleanup(subTab: .diagnostics)
                 openMainWindow()
             }
         }
@@ -254,10 +250,10 @@ struct MenuBarPopoverView: View {
                     if store.isAssessing {
                         HStack(spacing: 5) {
                             ProgressView().controlSize(.mini)
-                            Text("Assessing...")
+                            Text("Auditing...")
                         }
                     } else {
-                        Label("Assess Changes", systemImage: "sparkles")
+                        Label("Audit Changes", systemImage: "sparkles")
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -270,59 +266,52 @@ struct MenuBarPopoverView: View {
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var quickCleanupSection: some View {
-        let staleCount = store.projectScopeResult.staleProjects.count
-        let identicalDupes = store.centralizationReport.identicalDuplicateCount
+    private var healthSummaryRow: some View {
+        let diagCount = store.allDiagnostics.count
+        let dupes = store.centralizationReport.identicalDuplicateCount
 
-        return VStack(alignment: .leading, spacing: 6) {
-            if staleCount > 0 || identicalDupes > 0 {
-                HStack(spacing: 8) {
-                    if staleCount > 0 {
-                        Button("Clean \(staleCount) Stale") {
-                            Task { try? await store.cleanAllStaleProjectEntries() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    if identicalDupes > 0 {
-                        Button("Centralize \(identicalDupes) Dupes") {
-                            Task { try? await store.centralizeAllIdenticalDuplicates() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    Spacer()
-                }
+        return Button {
+            if diagCount == 0 && dupes > 0 {
+                store.openCleanup(subTab: .centralize)
+            } else if store.userDiagnostics.isEmpty,
+                      let firstProj = store.projectScopeResult.projects.first(where: \.hasConflictsOrErrors) {
+                store.openProject(firstProj.path, tab: .assess)
+            } else {
+                store.openCleanup(subTab: .diagnostics)
             }
-
-            ForEach(store.allDiagnostics.prefix(2)) { issue in
-                Button {
-                    store.selectedSection = .scopes
-                    openMainWindow()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: issue.severity == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(issue.severity == .error ? .red : .orange)
-                        Text(issue.title)
-                            .font(.caption)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
+            openMainWindow()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: diagCount > 0 ? "exclamationmark.triangle.fill" : "square.stack.3d.down.right")
+                    .foregroundStyle(diagCount > 0 ? .orange : .teal)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(diagCount > 0
+                         ? "\(diagCount) diagnostic issue(s) need attention"
+                         : "\(dupes) duplicate skill(s) ready to centralize")
+                        .font(.caption.weight(.medium))
+                    Text("Open in AIEnv to inspect and repair safely")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
+            .padding(8)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private var quickNavigationGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
             quickNavButton("Overview", icon: "square.grid.2x2", section: .overview)
-            quickNavButton("Scopes", icon: "square.stack.3d.up", section: .scopes)
-            quickNavButton("Compare", icon: "rectangle.split.3x1", section: .compare)
+            quickNavButton("Projects", icon: "folder.badge.gearshape", section: .projects)
+            quickNavButton("Environment", icon: "wrench.and.screwdriver", section: .environment)
             quickNavButton("Discover", icon: "flame", section: .discover)
-            quickNavButton("Assess", icon: "sparkles.rectangle.stack", section: .assess)
+            quickNavButton("Settings", icon: "gearshape", section: .settings)
             Button {
                 openMainWindow()
                 store.showingQuickBackupSheet = true
@@ -359,32 +348,11 @@ struct MenuBarPopoverView: View {
         .buttonStyle(.plain)
     }
 
-    private var residencyTogglesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Watch Config Changes", isOn: $store.watchForChanges)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-
-            Toggle("Hide Dock When Window Closed", isOn: $store.hideDockWhenClosed)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-
-            Toggle("Launch at Login", isOn: Binding(
-                get: { store.launchAtLoginEnabled },
-                set: { store.toggleLaunchAtLogin($0) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-        }
-        .font(.caption)
-    }
-
     private var footerSection: some View {
         HStack {
-            Button("Updates...") {
+            Button("Preferences...") {
+                store.openSettings(.preferences)
                 openMainWindow()
-                store.showingUpdateSheet = true
-                Task { await store.checkForAppUpdates(silent: true) }
             }
             .buttonStyle(.plain)
             .font(.caption)

@@ -317,7 +317,7 @@ struct DiagnosticRepairSheet: View {
     private func loadCurrentFileText() -> String {
         guard let path = issue.path else { return "" }
         let url = PathUtilities.expandTilde(path, homeDirectory: store.scanner.homeDirectory)
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        return (try? PathUtilities.safeReadString(at: url)) ?? ""
     }
 }
 

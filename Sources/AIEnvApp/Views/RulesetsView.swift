@@ -245,7 +245,7 @@ struct RulesetsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
-            let data = try Data(contentsOf: url)
+            let data = try PathUtilities.safeReadData(at: url)
             let summary = try store.rulesetManager.previewUpdate(from: data)
             pendingUpdateData = data
             pendingUpdateSource = url.lastPathComponent

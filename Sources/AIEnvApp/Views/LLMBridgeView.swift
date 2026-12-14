@@ -271,6 +271,10 @@ struct LLMBridgeView: View {
                 toolDocRow("aienv_create_snapshot", "Create a redacted or full snapshot before making changes.")
                 toolDocRow("aienv_diff_snapshot", "Diff a snapshot against current local configuration files.")
                 toolDocRow("aienv_instruction_audit", "Audit CLAUDE.md, AGENTS.md, GEMINI.md tokens, heading overlap & CLIs.")
+                toolDocRow("aienv_list_projects", "List discovered and manually registered projects with tool & error counts.")
+                toolDocRow("aienv_get_project_harness", "Inspect a project's redacted harness structure, MCP env key names & overrides.")
+                toolDocRow("aienv_assess_project", "Assess a project's harness health across 6 categories with redacted findings.")
+                toolDocRow("aienv_improve_project", "Generate or apply goal-aligned project harness improvements with rollback backup.")
             }
             .padding(.top, 4)
         }

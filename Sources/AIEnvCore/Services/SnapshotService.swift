@@ -86,6 +86,7 @@ public struct SnapshotManifest: Codable, Sendable, Equatable {
     public let rulesetVersion: String
     public let hostname: String
     public let entries: [SnapshotEntry]
+    public let warnings: [String]
 
     public init(
         formatVersion: Int = SnapshotManifest.currentFormatVersion,
@@ -95,7 +96,8 @@ public struct SnapshotManifest: Codable, Sendable, Equatable {
         secretMode: SecretMode,
         rulesetVersion: String,
         hostname: String,
-        entries: [SnapshotEntry]
+        entries: [SnapshotEntry],
+        warnings: [String] = []
     ) {
         self.formatVersion = formatVersion
         self.id = id
@@ -105,6 +107,24 @@ public struct SnapshotManifest: Codable, Sendable, Equatable {
         self.rulesetVersion = rulesetVersion
         self.hostname = hostname
         self.entries = entries
+        self.warnings = warnings
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case formatVersion, id, createdAt, label, secretMode, rulesetVersion, hostname, entries, warnings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        id = try c.decode(String.self, forKey: .id)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        label = try c.decode(String.self, forKey: .label)
+        secretMode = try c.decode(SecretMode.self, forKey: .secretMode)
+        rulesetVersion = try c.decode(String.self, forKey: .rulesetVersion)
+        hostname = try c.decode(String.self, forKey: .hostname)
+        entries = try c.decode([SnapshotEntry].self, forKey: .entries)
+        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
     }
 }
 
@@ -209,10 +229,17 @@ public enum SnapshotError: Error, LocalizedError, Sendable {
 }
 
 public final class SnapshotService: Sendable {
-    public let homeDirectory: URL
+    public typealias ManifestWriter = @Sendable (Data, URL) throws -> Void
 
-    public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public let homeDirectory: URL
+    private let manifestWriter: ManifestWriter?
+
+    public init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        manifestWriter: ManifestWriter? = nil
+    ) {
         self.homeDirectory = homeDirectory
+        self.manifestWriter = manifestWriter
     }
 
     public static var defaultBackupRoot: URL {
@@ -242,10 +269,17 @@ public final class SnapshotService: Sendable {
         let payloadDir = snapshotDir.appendingPathComponent("payload", isDirectory: true)
 
         try fm.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+        var didCommit = false
+        defer {
+            if !didCommit {
+                try? fm.removeItem(at: snapshotDir)
+            }
+        }
         try fm.createDirectory(at: payloadDir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o700)], ofItemAtPath: snapshotDir.path)
 
         var entries: [SnapshotEntry] = []
+        var warnings: [String] = []
         var totalBytes: Int64 = 0
 
         let targetTools = scanResult.tools.filter { tool in
@@ -270,6 +304,7 @@ public final class SnapshotService: Sendable {
                     secretMode: secretMode,
                     payloadDir: payloadDir,
                     entries: &entries,
+                    warnings: &warnings,
                     totalBytes: &totalBytes
                 )
             }
@@ -285,16 +320,26 @@ public final class SnapshotService: Sendable {
             secretMode: secretMode,
             rulesetVersion: scanResult.rulesetVersion,
             hostname: ProcessInfo.processInfo.hostName,
-            entries: entries
+            entries: entries,
+            warnings: warnings
         )
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let manifestData = try encoder.encode(manifest)
-        try manifestData.write(to: snapshotDir.appendingPathComponent("manifest.json"), options: .atomic)
+        try writeManifestData(manifestData, to: snapshotDir.appendingPathComponent("manifest.json"))
+        didCommit = true
 
         return SnapshotRecord(manifest: manifest, directoryURL: snapshotDir, totalBytes: totalBytes)
+    }
+
+    private func writeManifestData(_ data: Data, to url: URL) throws {
+        if let manifestWriter {
+            try manifestWriter(data, url)
+        } else {
+            try data.write(to: url, options: .atomic)
+        }
     }
 
     // MARK: - List & Delete
@@ -315,7 +360,7 @@ public final class SnapshotService: Sendable {
         var records: [SnapshotRecord] = []
         for dir in dirs where PathUtilities.isDirectory(at: dir) {
             let manifestURL = dir.appendingPathComponent("manifest.json")
-            guard let data = try? Data(contentsOf: manifestURL),
+            guard let data = try? PathUtilities.safeReadData(at: manifestURL),
                   let manifest = try? decoder.decode(SnapshotManifest.self, from: data) else {
                 continue
             }
@@ -347,7 +392,7 @@ public final class SnapshotService: Sendable {
                 continue
             }
             if let expected = entry.sha256,
-               let data = try? Data(contentsOf: fileURL) {
+               let data = try? PathUtilities.safeReadData(at: fileURL) {
                 let actual = sha256Hex(data)
                 if actual != expected {
                     mismatched.append(rel)
@@ -388,12 +433,12 @@ public final class SnapshotService: Sendable {
             }
 
             guard let rel = entry.payloadRelativePath,
-                  let snapData = try? Data(contentsOf: payloadDir.appendingPathComponent(rel)) else {
+                  let snapData = try? PathUtilities.safeReadData(at: payloadDir.appendingPathComponent(rel)) else {
                 return SnapshotEntryDiff(entry: entry, status: .modified, diffResult: nil)
             }
 
             guard fm.fileExists(atPath: localURL.path),
-                  let localData = try? Data(contentsOf: localURL) else {
+                  let localData = try? PathUtilities.safeReadData(at: localURL) else {
                 let snapText = readableText(for: snapData, format: entry.format) ?? "<binary \(snapData.count) bytes>"
                 return SnapshotEntryDiff(
                     entry: entry,
@@ -402,12 +447,27 @@ public final class SnapshotService: Sendable {
                 )
             }
 
-            if sha256Hex(localData) == entry.sha256 {
+            let effectiveLocalData: Data
+            if record.manifest.secretMode == .redacted {
+                let (redactedLocal, _) = redactIfStructured(
+                    data: localData,
+                    format: entry.format,
+                    extraPatterns: entry.redactedKeyPaths
+                )
+                effectiveLocalData = redactedLocal
+            } else {
+                effectiveLocalData = localData
+            }
+
+            if sha256Hex(effectiveLocalData) == entry.sha256 {
                 return SnapshotEntryDiff(entry: entry, status: .unchanged, diffResult: nil)
             }
 
-            if let localText = readableText(for: localData, format: entry.format),
+            if var localText = readableText(for: effectiveLocalData, format: entry.format),
                let snapText = readableText(for: snapData, format: entry.format) {
+                if record.manifest.secretMode == .redacted {
+                    localText = SecretRedactor.redactInlineSecrets(localText)
+                }
                 let diff = LineDiffEngine.diff(original: localText, modified: snapText)
                 let status: SnapshotDiffStatus = diff.hasChanges ? .modified : .unchanged
                 return SnapshotEntryDiff(entry: entry, status: status, diffResult: diff)
@@ -480,12 +540,12 @@ public final class SnapshotService: Sendable {
                     continue
                 }
                 let srcURL = payloadDir.appendingPathComponent(rel)
-                var dataToWrite = try Data(contentsOf: srcURL)
+                var dataToWrite = try PathUtilities.safeReadData(at: srcURL)
 
                 let shouldMergeSecrets = preserveLocalSecrets
                     && (record.manifest.secretMode == .redacted || !entry.redactedKeyPaths.isEmpty)
                 if shouldMergeSecrets, fm.fileExists(atPath: destURL.path),
-                   let localData = try? Data(contentsOf: destURL) {
+                   let localData = try? PathUtilities.safeReadData(at: destURL) {
                     dataToWrite = mergeSecretsIfStructured(
                         incomingData: dataToWrite,
                         existingLocalData: localData,
@@ -523,6 +583,7 @@ public final class SnapshotService: Sendable {
         secretMode: SecretMode,
         payloadDir: URL,
         entries: inout [SnapshotEntry],
+        warnings: inout [String],
         totalBytes: inout Int64
     ) {
         let fm = FileManager.default
@@ -570,6 +631,7 @@ public final class SnapshotService: Sendable {
                     secretMode: secretMode,
                     payloadDir: payloadDir,
                     entries: &entries,
+                    warnings: &warnings,
                     totalBytes: &totalBytes
                 )
             }
@@ -580,7 +642,17 @@ public final class SnapshotService: Sendable {
         guard fm.fileExists(atPath: url.path) else { return }
         if secretMode == .redacted && isSensitiveFilename(url.lastPathComponent) { return }
 
-        guard var fileData = try? Data(contentsOf: url) else { return }
+        var fileData: Data
+        do {
+            fileData = try PathUtilities.safeReadData(at: url)
+        } catch let readError as PathReadError {
+            warnings.append("Skipped oversized file '\(contractedPath)': \(readError.localizedDescription)")
+            return
+        } catch {
+            warnings.append("Skipped unreadable file '\(contractedPath)': \(error.localizedDescription)")
+            return
+        }
+
         var redactedKeys: [String] = []
         let inferredFormat = inferFormat(for: url, fallback: itemRule.format)
 
@@ -658,7 +730,9 @@ public final class SnapshotService: Sendable {
     ) -> (Data, [String]) {
         switch format {
         case .json:
-            if let value = try? JSONCodec.parse(data) {
+            let parsed = (try? JSONCodec.parse(data, allowJSONC: false))
+                ?? (try? JSONCodec.parse(data, allowJSONC: true))
+            if let value = parsed {
                 let (redacted, paths) = SecretRedactor.redact(value, extraKeyPatterns: extraPatterns)
                 if let encoded = try? JSONCodec.encode(redacted, prettyPrinted: true) {
                     return (encoded, paths)
@@ -683,6 +757,14 @@ public final class SnapshotService: Sendable {
         default:
             break
         }
+
+        // Fallback for markdown, text, yaml, and unparseable JSON/TOML
+        if format != .plist, let text = String(data: data, encoding: .utf8) {
+            let redactedText = SecretRedactor.redactInlineSecrets(text)
+            if redactedText != text, let out = redactedText.data(using: .utf8) {
+                return (out, ["inline"])
+            }
+        }
         return (data, [])
     }
 
@@ -693,8 +775,11 @@ public final class SnapshotService: Sendable {
     ) -> Data {
         switch format {
         case .json:
-            if let incoming = try? JSONCodec.parse(incomingData),
-               let local = try? JSONCodec.parse(existingLocalData) {
+            let incoming = (try? JSONCodec.parse(incomingData, allowJSONC: false))
+                ?? (try? JSONCodec.parse(incomingData, allowJSONC: true))
+            let local = (try? JSONCodec.parse(existingLocalData, allowJSONC: false))
+                ?? (try? JSONCodec.parse(existingLocalData, allowJSONC: true))
+            if let incoming, let local {
                 let merged = SecretRedactor.mergePreservingLocalSecrets(incoming: incoming, existingLocal: local)
                 if let out = try? JSONCodec.encode(merged, prettyPrinted: true) {
                     return out

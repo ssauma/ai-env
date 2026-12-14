@@ -218,7 +218,10 @@ struct ToolsView: View {
         } else if item.isDirectory {
             StatusBadge(text: "\(item.children.count)", color: .teal)
         } else {
-            StatusBadge(text: item.rule.format.rawValue.uppercased(), color: .green)
+            let formatLabel = (item.rule.format == .json && item.rule.allowJSONC)
+                ? "JSONC"
+                : item.rule.format.rawValue.uppercased()
+            StatusBadge(text: formatLabel, color: .green)
         }
     }
 
@@ -397,7 +400,7 @@ struct ToolsView: View {
     }
 
     private func plainTextPreview(_ item: ScannedItem) -> some View {
-        let previewText = (try? String(contentsOf: item.resolvedURL, encoding: .utf8)) ?? "(Binary or unreadable content)"
+        let previewText = (try? PathUtilities.safeReadString(at: item.resolvedURL)) ?? "(Binary, oversized, or unreadable content)"
         return ScrollView {
             Text(previewText)
                 .font(.caption.monospaced())

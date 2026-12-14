@@ -368,14 +368,16 @@
           "label": "Antigravity Config",
           "path": "~/.gemini/config/config.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "mcp-config",
           "label": "Antigravity MCP Config",
           "path": "~/.gemini/config/mcp_config.json",
           "kind": "mcp",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "plugins",
@@ -432,21 +434,24 @@
           "label": "Devin User Settings",
           "path": "~/Library/Application Support/Devin/User/settings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "chat-models",
           "label": "Chat Language Models",
           "path": "~/Library/Application Support/Devin/User/chatLanguageModels.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "keybindings",
           "label": "Keybindings",
           "path": "~/Library/Application Support/Devin/User/keybindings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "snippets",
@@ -489,14 +494,16 @@
           "label": "Cursor MCP Config",
           "path": "~/.cursor/mcp.json",
           "kind": "mcp",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "hooks-json",
           "label": "Cursor Hooks",
           "path": "~/.cursor/hooks.json",
           "kind": "hooks",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "skills",
@@ -517,14 +524,16 @@
           "label": "Editor Settings (User/settings.json)",
           "path": "~/Library/Application Support/Cursor/User/settings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "keybindings",
           "label": "Keybindings",
           "path": "~/Library/Application Support/Cursor/User/keybindings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         }
       ],
       "mcpExtractors": [
@@ -557,7 +566,8 @@
           "label": "Windsurf MCP Config",
           "path": "~/.codeium/windsurf/mcp_config.json",
           "kind": "mcp",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "windsurf-dir",
@@ -572,14 +582,16 @@
           "label": "Editor Settings (User/settings.json)",
           "path": "~/Library/Application Support/Windsurf/User/settings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "keybindings",
           "label": "Keybindings",
           "path": "~/Library/Application Support/Windsurf/User/keybindings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         }
       ],
       "mcpExtractors": [
@@ -819,7 +831,8 @@
           "label": "Continue Legacy Config (config.json)",
           "path": "~/.continue/config.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         }
       ]
     },
@@ -838,7 +851,8 @@
           "label": "Zed Settings",
           "path": "~/.config/zed/settings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         }
       ],
       "mcpExtractors": [
@@ -870,14 +884,16 @@
           "label": "VS Code MCP Config",
           "path": "~/Library/Application Support/Code/User/mcp.json",
           "kind": "mcp",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         },
         {
           "id": "user-settings",
           "label": "VS Code Settings",
           "path": "~/Library/Application Support/Code/User/settings.json",
           "kind": "settings",
-          "format": "json"
+          "format": "json",
+          "allowJSONC": true
         }
       ],
       "mcpExtractors": [

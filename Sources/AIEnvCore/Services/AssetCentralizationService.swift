@@ -238,8 +238,9 @@ public final class AssetCentralizationService: Sendable {
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
             let stamp = formatter.string(from: Date())
+            let suffix = String(UUID().uuidString.prefix(6)).lowercased()
             let safeName = assetName.replacingOccurrences(of: "/", with: "_")
-            let dir = backupRootDirectory.appendingPathComponent("\(stamp)-\(safeName)", isDirectory: true)
+            let dir = backupRootDirectory.appendingPathComponent("\(stamp)-\(suffix)-\(safeName)", isDirectory: true)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             backupDirURL = dir
             return dir
@@ -482,39 +483,39 @@ public final class AssetCentralizationService: Sendable {
         return total
     }
 
-    private func computeDeterministicHash(at url: URL) -> String {
-        let fm = FileManager.default
+    func computeDeterministicHash(at url: URL) -> String {
         var hasher = SHA256()
 
+        let rootSym = PathUtilities.inspectSymlink(at: url)
+        if rootSym.isSymlink {
+            hasher.update(data: Data(("L:" + (rootSym.target ?? "")).utf8))
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+
         if !PathUtilities.isDirectory(at: url) {
-            if let data = try? Data(contentsOf: url) {
+            if let data = try? PathUtilities.safeReadData(at: url) {
                 hasher.update(data: data)
             }
             return hasher.finalize().map { String(format: "%02x", $0) }.joined()
         }
 
-        let basePath = url.standardizedFileURL.path
-        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else {
-            return ""
-        }
-        var relativeItems: [(rel: String, url: URL)] = []
-        for case let child as URL in enumerator {
-            let name = child.lastPathComponent
-            if name == ".DS_Store" || name == ".git" { continue }
-            let stdChild = child.standardizedFileURL.path
-            let rel = stdChild.hasPrefix(basePath + "/") ? String(stdChild.dropFirst(basePath.count + 1)) : name
-            relativeItems.append((rel, child))
-        }
+        var visitedCanonicalPaths: Set<String> = []
+        var relativeItems: [(rel: String, url: URL, symlink: SymlinkInfo, isDir: Bool)] = []
+        collectHashEntries(
+            in: url,
+            relativePrefix: "",
+            visitedCanonicalPaths: &visitedCanonicalPaths,
+            into: &relativeItems
+        )
         relativeItems.sort { $0.rel < $1.rel }
 
         for item in relativeItems {
             hasher.update(data: Data(item.rel.utf8))
-            let sym = PathUtilities.inspectSymlink(at: item.url)
-            if sym.isSymlink {
-                hasher.update(data: Data(("L:" + (sym.target ?? "")).utf8))
-            } else if !PathUtilities.isDirectory(at: item.url) {
+            if item.symlink.isSymlink {
+                hasher.update(data: Data(("L:" + (item.symlink.target ?? "")).utf8))
+            } else if !item.isDir {
                 hasher.update(data: Data("F:".utf8))
-                if let data = try? Data(contentsOf: item.url) {
+                if let data = try? PathUtilities.safeReadData(at: item.url) {
                     hasher.update(data: data)
                 }
             } else {
@@ -522,6 +523,47 @@ public final class AssetCentralizationService: Sendable {
             }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func collectHashEntries(
+        in dirURL: URL,
+        relativePrefix: String,
+        visitedCanonicalPaths: inout Set<String>,
+        into items: inout [(rel: String, url: URL, symlink: SymlinkInfo, isDir: Bool)]
+    ) {
+        let canonical = dirURL.resolvingSymlinksInPath().standardizedFileURL.path
+        guard visitedCanonicalPaths.insert(canonical).inserted else {
+            return
+        }
+
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) else {
+            return
+        }
+
+        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = child.lastPathComponent
+            if name == ".DS_Store" || name == ".git" { continue }
+            let rel = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+            let sym = PathUtilities.inspectSymlink(at: child)
+            if sym.isSymlink {
+                items.append((rel, child, sym, false))
+            } else if PathUtilities.isDirectory(at: child) {
+                items.append((rel, child, sym, true))
+                collectHashEntries(
+                    in: child,
+                    relativePrefix: rel,
+                    visitedCanonicalPaths: &visitedCanonicalPaths,
+                    into: &items
+                )
+            } else {
+                items.append((rel, child, sym, false))
+            }
+        }
     }
 
     private func statusPriority(_ status: AssetCentralizationStatus) -> Int {

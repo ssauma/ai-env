@@ -342,72 +342,18 @@ public final class AppUpdateService: Sendable {
     // MARK: - Live Shell Runner
 
     public static let liveShellRunner: UpdateShellRunner = { executable, arguments, workingDirectory, timeoutSeconds in
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: executable)
-                proc.arguments = arguments
-                proc.currentDirectoryURL = workingDirectory
+        var env = ProcessInfo.processInfo.environment
+        let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = extraPath + (env["PATH"].map { ":\($0)" } ?? "")
 
-                var env = ProcessInfo.processInfo.environment
-                let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-                env["PATH"] = extraPath + (env["PATH"].map { ":\($0)" } ?? "")
-                proc.environment = env
-
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                proc.standardOutput = stdoutPipe
-                proc.standardError = stderrPipe
-                proc.standardInput = FileHandle.nullDevice
-
-                do {
-                    try proc.run()
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
-
-                let group = DispatchGroup()
-                final class DataBox: @unchecked Sendable { var data = Data() }
-                let outBox = DataBox()
-                let errBox = DataBox()
-
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-
-                let deadline = Date().addingTimeInterval(timeoutSeconds)
-                var timedOut = false
-                while proc.isRunning {
-                    if Date() >= deadline {
-                        timedOut = true
-                        proc.terminate()
-                        break
-                    }
-                    Thread.sleep(forTimeInterval: 0.05)
-                }
-
-                proc.waitUntilExit()
-                _ = group.wait(timeout: .now() + 2.0)
-
-                if timedOut {
-                    continuation.resume(throwing: AppUpdateError.commandFailed("Command timed out after \(Int(timeoutSeconds))s"))
-                    return
-                }
-
-                continuation.resume(returning: CLIProcessOutput(
-                    exitCode: proc.terminationStatus,
-                    stdout: String(data: outBox.data, encoding: .utf8) ?? "",
-                    stderr: String(data: errBox.data, encoding: .utf8) ?? ""
-                ))
-            }
-        }
+        return try await CLIAssessmentService.runProcessAsync(
+            executable: executable,
+            arguments: arguments,
+            workingDirectory: workingDirectory,
+            environment: env,
+            standardInput: nil,
+            timeoutSeconds: timeoutSeconds,
+            timeoutError: { AppUpdateError.commandFailed("Command timed out after \(Int($0))s") }
+        )
     }
 }

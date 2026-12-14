@@ -188,12 +188,12 @@ public enum InstructionAnalyzer {
         itemId: String,
         displayPath: String
     ) -> InstructionDocumentInfo? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = try? PathUtilities.safeReadData(at: url),
               let rawText = String(data: data, encoding: .utf8) else {
             return nil
         }
 
-        let redacted = redactSecretsInMarkdown(rawText)
+        let redacted = SecretRedactor.redactInlineSecrets(rawText)
         let lines = rawText.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         let nonTrailingCount = (lines.last == "" && lines.count > 1) ? lines.count - 1 : lines.count
         let headings = extractHeadings(from: lines)
@@ -255,12 +255,5 @@ public enum InstructionAnalyzer {
         heading.lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[^\p{L}\p{N}\s]"#, with: "", options: .regularExpression)
-    }
-
-    private static func redactSecretsInMarkdown(_ text: String) -> String {
-        let pattern = #"(sk-[A-Za-z0-9_\-]{12,}|gh[pous]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z\-_]{16,}|xox[bp]-[A-Za-z0-9\-]{12,})"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: SecretRedactor.redactedPlaceholder)
     }
 }

@@ -1,18 +1,9 @@
 import AIEnvCore
 import SwiftUI
 
-enum CompareTab: String, CaseIterable, Identifiable {
-    case settings = "Settings & Models"
-    case mcp = "MCP Hub & Drift"
-    case assets = "Skills & Rules"
-
-    var id: String { rawValue }
-}
-
 struct CompareView: View {
     @Bindable var store: AppStore
 
-    @State private var selectedTab: CompareTab = .mcp
     @State private var onlyDifferences: Bool = false
     @State private var searchText: String = ""
 
@@ -26,7 +17,7 @@ struct CompareView: View {
             headerBar
             Divider()
             Group {
-                switch selectedTab {
+                switch store.selectedCompareTab {
                 case .settings:
                     settingsMatrixView
                 case .mcp:
@@ -67,7 +58,7 @@ struct CompareView: View {
 
     private var headerBar: some View {
         HStack(spacing: 14) {
-            Picker("Compare Mode", selection: $selectedTab) {
+            Picker("Compare Mode", selection: $store.selectedCompareTab) {
                 ForEach(CompareTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -77,7 +68,7 @@ struct CompareView: View {
 
             Spacer()
 
-            if selectedTab != .settings {
+            if store.selectedCompareTab != .settings {
                 TextField("Filter name...", text: $searchText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
@@ -86,7 +77,7 @@ struct CompareView: View {
             Toggle("Only Differences", isOn: $onlyDifferences)
                 .toggleStyle(.switch)
 
-            if selectedTab == .mcp {
+            if store.selectedCompareTab == .mcp {
                 Button {
                     let firstWritable = writableMCPTools.first
                     editingMCPTargetTool = firstWritable
@@ -453,23 +444,10 @@ struct CompareView: View {
                                 Text("\(dupCount) asset(s) have duplicate local copies across tools.")
                                     .font(.callout.weight(.medium))
                                 Spacer()
-                                if store.centralizationReport.identicalDuplicateCount > 0 {
-                                    Button("Centralize Identical (\(store.centralizationReport.identicalDuplicateCount))") {
-                                        Task {
-                                            do {
-                                                try await store.centralizeAllIdenticalDuplicates()
-                                            } catch {
-                                                store.errorMessage = error.localizedDescription
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
+                                Button("Manage in Cleanup & Instructions") {
+                                    store.openCleanup(subTab: .centralize)
                                 }
-                                Button("Open Centralize View") {
-                                    store.selectedSection = .scopes
-                                }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                             }
                             .padding(12)
@@ -494,9 +472,9 @@ struct CompareView: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                Text("Action")
+                                Text("Status")
                                     .font(.headline)
-                                    .frame(width: 120, alignment: .leading)
+                                    .frame(width: 130, alignment: .leading)
                             }
                             .padding(.bottom, 4)
 
@@ -522,7 +500,7 @@ struct CompareView: View {
                                     }
 
                                     assetRowActionView(row: row, columns: matrix.columns)
-                                        .frame(width: 120, alignment: .leading)
+                                        .frame(width: 130, alignment: .leading)
                                 }
                                 .padding(.vertical, 4)
                                 .background(row.hasDrift ? Color.orange.opacity(0.04) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
@@ -549,28 +527,8 @@ struct CompareView: View {
             StatusBadge(text: "Broken", color: .red)
                 .help("Broken symlink -> \(target)")
         case .missing:
-            if row.kind == .skills,
-               column.id != "shared-agents",
-               let tool = store.scanResult?.tools.first(where: { $0.id == column.id }),
-               tool.items.contains(where: { $0.rule.kind == .skills && $0.rule.format == .directory }) {
-                Button {
-                    Task {
-                        do {
-                            try await store.linkAssetToTool(assetName: row.assetName, targetToolId: column.id)
-                        } catch {
-                            store.errorMessage = error.localizedDescription
-                        }
-                    }
-                } label: {
-                    Label("Link", systemImage: "link.badge.plus")
-                        .font(.caption2)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            } else {
-                Text("—")
-                    .foregroundStyle(.tertiary)
-            }
+            Text("—")
+                .foregroundStyle(.tertiary)
         }
     }
 
@@ -700,42 +658,17 @@ struct CompareView: View {
     private func assetRowActionView(row: AssetComparisonRow, columns: [ComparisonToolColumn]) -> some View {
         if row.kind == .skills, let candidate = store.centralizationReport.candidate(named: row.assetName) {
             switch candidate.status {
-            case .identicalDuplicates, .hasBrokenLinks:
-                Button("Centralize") {
-                    let src = candidate.recommendedSourceToolId ?? candidate.localCopyLocations.first?.toolId ?? "shared-agents"
-                    let targets = candidate.locations.filter { $0.toolId != "shared-agents" }.map(\.toolId)
-                    Task {
-                        do {
-                            try await store.centralizeAsset(assetName: row.assetName, sourceToolId: src, targetToolIds: targets)
-                        } catch {
-                            store.errorMessage = error.localizedDescription
-                        }
-                    }
+            case .identicalDuplicates, .hasBrokenLinks, .divergedDuplicates:
+                Button(candidate.status.displayName) {
+                    store.openCleanup(subTab: .centralize)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
-
-            case .divergedDuplicates:
-                Button("Resolve...") {
-                    store.selectedSection = .scopes
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .buttonStyle(.bordered)
+                .tint(candidate.status == .divergedDuplicates ? .red : .orange)
                 .controlSize(.mini)
 
             case .singleLocalCopy, .partialSymlinkCoverage:
-                Button("Link All") {
-                    let src = candidate.hubHasCopy ? "shared-agents" : (candidate.recommendedSourceToolId ?? "shared-agents")
-                    let allTargets = store.centralizationReport.skillCapableTools
-                        .map(\.id)
-                        .filter { $0 != "shared-agents" }
-                    Task {
-                        do {
-                            try await store.centralizeAsset(assetName: row.assetName, sourceToolId: src, targetToolIds: allTargets)
-                        } catch {
-                            store.errorMessage = error.localizedDescription
-                        }
-                    }
+                Button(candidate.status.displayName) {
+                    store.openCleanup(subTab: .centralize)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
@@ -956,15 +889,7 @@ private struct MCPEditorSheet: View {
         }
         var updated = draft
         updated.args = argsText.split(whereSeparator: \.isWhitespace).map(String.init)
-        var parsedEnv: [String: String] = [:]
-        for line in envText.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, let eq = trimmed.firstIndex(of: "=") else { continue }
-            let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
-            let v = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-            if !k.isEmpty { parsedEnv[k] = v }
-        }
-        updated.env = parsedEnv
+        updated.env = PathUtilities.parseKeyValueLines(envText)
 
         Task {
             do {

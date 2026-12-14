@@ -236,15 +236,17 @@ public final class DiagnosticRepairService: Sendable {
             )
         }
 
-        let rawText = (try? String(contentsOf: item.resolvedURL, encoding: .utf8)) ?? ""
+        let rawText = (try? PathUtilities.safeReadString(at: item.resolvedURL)) ?? ""
         let validation: SyntaxValidationResult
         switch item.rule.format {
         case .json:
-            validation = JSONCodec.validate(rawText)
+            validation = JSONCodec.validate(rawText, allowJSONC: item.rule.allowJSONC)
         case .toml:
             validation = TOMLCodec.validate(rawText)
         case .plist:
             validation = PlistCodec.validate(rawText)
+        case .yaml:
+            validation = YAMLValidator.validate(rawText)
         default:
             validation = .valid
         }
@@ -257,7 +259,7 @@ public final class DiagnosticRepairService: Sendable {
             evidence.append("Reported line: \(line)")
         }
 
-        let snippet = buildLineSnippet(from: redactInlineTokens(rawText), aroundLine: validation.line ?? 1)
+        let snippet = buildLineSnippet(from: SecretRedactor.redactInlineSecrets(rawText), aroundLine: validation.line ?? 1)
         var fixes: [DiagnosticFixOption] = []
 
         if item.rule.format == .json, !rawText.isEmpty {
@@ -265,6 +267,9 @@ public final class DiagnosticRepairService: Sendable {
             if let parsed = try? JSONCodec.parse(stripped, allowJSONC: false),
                let pretty = try? JSONCodec.encodeString(parsed, prettyPrinted: true) {
                 evidence.append("Root cause: File contains JSONC comments (// or /* */) or trailing commas not allowed in strict JSON.")
+                let scrubbedOriginal = SecretRedactor.redactInlineSecrets(rawText)
+                let scrubbedModified = (try? JSONCodec.encodeString(SecretRedactor.redact(parsed).value, prettyPrinted: true))
+                    ?? SecretRedactor.redactInlineSecrets(pretty)
                 fixes.append(DiagnosticFixOption(
                     title: "Convert to Valid Strict JSON",
                     description: "Strip comments/trailing commas and reformat as strict JSON (pre-edit backup created automatically).",
@@ -275,8 +280,8 @@ public final class DiagnosticRepairService: Sendable {
                         path: item.rule.path,
                         newContent: pretty
                     ),
-                    previewOriginal: rawText,
-                    previewModified: pretty
+                    previewOriginal: scrubbedOriginal,
+                    previewModified: scrubbedModified
                 ))
             }
         }
@@ -564,8 +569,8 @@ public final class DiagnosticRepairService: Sendable {
            let item = findItem(for: issue, in: scan),
            !item.isDirectory,
            item.rule.kind != .auth,
-           let text = try? String(contentsOf: item.resolvedURL, encoding: .utf8) {
-            let bounded = redactInlineTokens(String(text.prefix(16_000)))
+           let text = try? PathUtilities.safeReadString(at: item.resolvedURL) {
+            let bounded = SecretRedactor.redactInlineSecrets(String(text.prefix(16_000)))
             contextDict["fileContent"] = .string(bounded)
             contextDict["fileFormat"] = .string(item.rule.format.rawValue)
             canProposeFileContent = true
@@ -612,18 +617,8 @@ public final class DiagnosticRepairService: Sendable {
     }
 
     public func parseAIDiagnosticResponse(_ rawOutput: String) -> AIDiagnosticResponse {
-        let decoder = JSONDecoder()
-        if let data = rawOutput.data(using: .utf8),
-           let direct = try? decoder.decode(AIDiagnosticResponse.self, from: data) {
-            return direct
-        }
-        if let start = rawOutput.firstIndex(of: "{"),
-           let end = rawOutput.lastIndex(of: "}") {
-            let sub = String(rawOutput[start...end])
-            if let data = sub.data(using: .utf8),
-               let parsed = try? decoder.decode(AIDiagnosticResponse.self, from: data) {
-                return parsed
-            }
+        if let parsed = JSONCodec.decodeFlexible(rawOutput, as: AIDiagnosticResponse.self) {
+            return parsed
         }
         return AIDiagnosticResponse(
             rootCause: "CLI Analysis",
@@ -697,12 +692,5 @@ public final class DiagnosticRepairService: Sendable {
             let marker = (num == clamped) ? ">" : " "
             return String(format: "%@ %4d | %@", marker, num, lines[num - 1])
         }.joined(separator: "\n")
-    }
-
-    private func redactInlineTokens(_ text: String) -> String {
-        let pattern = #"(sk-[A-Za-z0-9_\-]{12,}|gh[pous]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z\-_]{16,}|xox[bp]-[A-Za-z0-9\-]{12,})"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: SecretRedactor.redactedPlaceholder)
     }
 }

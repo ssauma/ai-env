@@ -14,13 +14,20 @@ struct ConfigEditorSheet: View {
     @State private var loadError: String?
     @State private var saveError: String?
 
+    private var formatDisplayLabel: String {
+        if item.rule.format == .json && item.rule.allowJSONC {
+            return "JSONC"
+        }
+        return item.rule.format.rawValue.uppercased()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.rule.label)
                         .font(.title2.bold())
-                    Text("\(item.rule.path) • \(item.rule.format.rawValue.uppercased())")
+                    Text("\(item.rule.path) • \(formatDisplayLabel)")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
@@ -47,7 +54,7 @@ struct ConfigEditorSheet: View {
                             .stroke(validation.isValid ? Color.primary.opacity(0.15) : Color.red.opacity(0.6), lineWidth: 1)
                     )
                     .onChange(of: editedText) { _, newValue in
-                        validation = store.editor.validate(text: newValue, format: item.rule.format)
+                        validation = store.editor.validate(text: newValue, for: item)
                     }
             }
 
@@ -98,7 +105,7 @@ struct ConfigEditorSheet: View {
                 let doc = try store.editor.loadEditableContent(for: item)
                 originalText = doc.originalText
                 editedText = doc.originalText
-                validation = store.editor.validate(text: doc.originalText, format: item.rule.format)
+                validation = store.editor.validate(text: doc.originalText, for: item)
             } catch {
                 loadError = error.localizedDescription
             }
@@ -108,7 +115,7 @@ struct ConfigEditorSheet: View {
     @ViewBuilder
     private var validationBadge: some View {
         if validation.isValid {
-            StatusBadge(text: "Valid \(item.rule.format.rawValue.uppercased())", color: .green)
+            StatusBadge(text: "Valid \(formatDisplayLabel)", color: .green)
         } else {
             let lineText = validation.line.map { "Line \($0): " } ?? ""
             StatusBadge(text: "\(lineText)\(validation.message ?? "Invalid syntax")", color: .red)

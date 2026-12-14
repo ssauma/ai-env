@@ -12,134 +12,29 @@ struct ContentView: View {
             )) {
                 Section("Workspace") {
                     ForEach(AppSection.allCases) { section in
-                        HStack {
-                            Label(section.title, systemImage: section.systemImage)
-                            if section == .scopes && !store.allDiagnostics.isEmpty {
-                                Spacer()
-                                Text("\(store.allDiagnostics.count)")
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.orange.opacity(0.2), in: Capsule())
-                                    .foregroundStyle(.orange)
-                            } else if section == .assess && store.unreadChangeCount > 0 {
-                                Spacer()
-                                Text("+\(store.unreadChangeCount)")
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.green.opacity(0.2), in: Capsule())
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                        .tag(section)
-                    }
-                }
-
-                if let installed = store.scanResult?.installedTools, !installed.isEmpty {
-                    Section("Detected Tools (\(installed.count))") {
-                        ForEach(installed) { tool in
-                            Button {
-                                store.openTool(tool.id)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    ToolIconView(
-                                        toolId: tool.id,
-                                        provider: tool.rule.provider,
-                                        fallbackSymbol: tool.rule.symbolName,
-                                        size: 18
-                                    )
-                                    Text(tool.rule.name)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if tool.errorCount > 0 {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
-                                    } else {
-                                        Text("\(tool.existingItemCount)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        sidebarRow(for: section)
+                            .tag(section)
                     }
                 }
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom) {
-                let info = store.updateService.currentInstalledInfo()
-                VStack(alignment: .leading, spacing: 6) {
-                    Divider()
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(store.isWatcherActive ? Color.green : Color.secondary.opacity(0.4))
-                            .frame(width: 6, height: 6)
-                        Text("Ruleset v\(store.effectiveRuleset?.activeVersion ?? "-")")
-                            .font(.caption)
-                            .fontWeight(.medium)
-                        Spacer()
-                        Button {
-                            store.showMenuBarIcon.toggle()
-                        } label: {
-                            Image(systemName: store.showMenuBarIcon ? "menubar.rectangle" : "menubar.arrow.up.rectangle")
-                                .font(.caption2)
-                                .foregroundStyle(store.showMenuBarIcon ? Color.accentColor : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help(store.showMenuBarIcon ? "Status Bar Icon: On (click to toggle)" : "Status Bar Icon: Off (click to enable)")
-                        if let scanned = store.scanResult?.scannedAt {
-                            Text(scanned, style: .time)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack(spacing: 6) {
-                        Text("v\(info.version) (\(info.shortCommit))")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            store.showingUpdateSheet = true
-                        } label: {
-                            if case .updateAvailable = store.updateCheckResult?.state {
-                                StatusBadge(text: "Update Available", color: .green)
-                            } else {
-                                Label("Updates", systemImage: "arrow.triangle.2.circlepath")
-                                    .font(.caption2)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial)
+                sidebarFooter
             }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 245, max: 300)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
         } detail: {
             Group {
                 switch store.selectedSection {
                 case .overview:
                     OverviewView(store: store)
-                case .scopes:
-                    ScopesCleanupView(store: store)
-                case .compare:
-                    CompareView(store: store)
+                case .projects:
+                    ProjectsView(store: store)
+                case .environment:
+                    EnvironmentView(store: store)
                 case .discover:
                     DiscoverView(store: store)
-                case .assess:
-                    AssessView(store: store)
-                case .tools:
-                    ToolsView(store: store)
-                case .backups:
-                    BackupsView(store: store)
-                case .rulesets:
-                    RulesetsView(store: store)
-                case .llmBridge:
-                    LLMBridgeView(store: store)
+                case .settings:
+                    SettingsHubView(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,7 +42,7 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if store.isBusy {
+                if store.isActivityInProgress {
                     ProgressView()
                         .controlSize(.small)
                 }
@@ -158,6 +53,7 @@ struct ContentView: View {
                     Label("Rescan", systemImage: "arrow.clockwise")
                 }
                 .help("Rescan AI configurations (Cmd+R)")
+                .disabled(store.isActivityInProgress)
 
                 Button {
                     store.showingQuickBackupSheet = true
@@ -203,5 +99,97 @@ struct ContentView: View {
         } message: {
             Text(store.errorMessage ?? "")
         }
+    }
+
+    @ViewBuilder
+    private func sidebarRow(for section: AppSection) -> some View {
+        let projectIssueCount = store.projectScopeResult.projects.filter(\.hasConflictsOrErrors).count
+        let userDiagCount = store.userDiagnostics.count
+
+        HStack {
+            Label(section.title, systemImage: section.systemImage)
+            Spacer()
+            switch section {
+            case .projects:
+                if projectIssueCount > 0 {
+                    badgePill("\(projectIssueCount)", color: .orange)
+                } else if !store.projectScopeResult.projects.isEmpty {
+                    Text("\(store.projectScopeResult.projects.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            case .environment:
+                if store.unreadChangeCount > 0 {
+                    badgePill("+\(store.unreadChangeCount)", color: .green)
+                } else if userDiagCount > 0 {
+                    badgePill("\(userDiagCount)", color: .orange)
+                }
+            case .settings:
+                if case .updateAvailable = store.updateCheckResult?.state {
+                    badgePill("Update", color: .blue)
+                }
+            case .overview, .discover:
+                EmptyView()
+            }
+        }
+    }
+
+    private func badgePill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.monospacedDigit().weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private var sidebarFooter: some View {
+        let info = store.updateService.currentInstalledInfo()
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(store.isWatcherActive ? Color.green : Color.secondary.opacity(0.4))
+                    .frame(width: 6, height: 6)
+                Text("Ruleset v\(store.effectiveRuleset?.activeVersion ?? "-")")
+                    .font(.caption)
+                    .fontWeight(.medium)
+                Spacer()
+                Button {
+                    store.showMenuBarIcon.toggle()
+                } label: {
+                    Image(systemName: store.showMenuBarIcon ? "menubar.rectangle" : "menubar.arrow.up.rectangle")
+                        .font(.caption2)
+                        .foregroundStyle(store.showMenuBarIcon ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(store.showMenuBarIcon ? "Status Bar Icon: On (click to toggle)" : "Status Bar Icon: Off (click to enable)")
+                if let scanned = store.scanResult?.scannedAt {
+                    Text(scanned, style: .time)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("v\(info.version) (\(info.shortCommit))")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    store.showingUpdateSheet = true
+                } label: {
+                    if case .updateAvailable = store.updateCheckResult?.state {
+                        StatusBadge(text: "Update Available", color: .green)
+                    } else {
+                        Label("Updates", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption2)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
     }
 }

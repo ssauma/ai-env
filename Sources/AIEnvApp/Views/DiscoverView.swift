@@ -387,7 +387,7 @@ private struct RepoDetailInstallSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         StatusBadge(
-                            text: aiResult.verdictDisplayKorean,
+                            text: verdictLabel(aiResult.verdict),
                             color: verdictColor(aiResult.verdict)
                         )
                         Text(aiResult.summary)
@@ -395,12 +395,12 @@ private struct RepoDetailInstallSheet: View {
                             .textSelection(.enabled)
                     }
 
-                    Text("보안/신뢰성: \(aiResult.securityAndTrust)")
+                    Text("Security & Trust: \(aiResult.securityAndTrust)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
 
-                    Text("기존 환경 중복 여부: \(aiResult.overlapWithCurrentEnv)")
+                    Text("Environment Overlap: \(aiResult.overlapWithCurrentEnv)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -408,7 +408,7 @@ private struct RepoDetailInstallSheet: View {
                     HStack(alignment: .top, spacing: 16) {
                         if !aiResult.pros.isEmpty {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("장점").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                Text("Pros").font(.caption.weight(.semibold)).foregroundStyle(.green)
                                 ForEach(aiResult.pros, id: \.self) { p in
                                     Text("• \(p)").font(.caption).textSelection(.enabled)
                                 }
@@ -417,7 +417,7 @@ private struct RepoDetailInstallSheet: View {
                         }
                         if !aiResult.consAndRisks.isEmpty {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("리스크 / 주의").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                                Text("Risks & Caveats").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                                 ForEach(aiResult.consAndRisks, id: \.self) { c in
                                     Text("• \(c)").font(.caption).textSelection(.enabled)
                                 }
@@ -666,15 +666,7 @@ private struct RepoDetailInstallSheet: View {
         installError = nil
         var finalDraft = mcpDraft
         finalDraft.args = mcpArgsText.split(whereSeparator: \.isWhitespace).map(String.init)
-        var parsedEnv: [String: String] = [:]
-        for line in mcpEnvText.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, let eq = trimmed.firstIndex(of: "=") else { continue }
-            let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
-            let v = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-            if !k.isEmpty { parsedEnv[k] = v }
-        }
-        finalDraft.env = parsedEnv
+        finalDraft.env = PathUtilities.parseKeyValueLines(mcpEnvText)
 
         Task {
             defer { isInstalling = false }
@@ -712,6 +704,16 @@ private struct RepoDetailInstallSheet: View {
             } catch {
                 installError = error.localizedDescription
             }
+        }
+    }
+
+    private func verdictLabel(_ verdict: String) -> String {
+        switch verdict.lowercased() {
+        case "recommended": return "Recommended"
+        case "caution": return "Caution"
+        case "avoid": return "Avoid"
+        case "already_covered": return "Already Covered"
+        default: return verdict.capitalized
         }
     }
 

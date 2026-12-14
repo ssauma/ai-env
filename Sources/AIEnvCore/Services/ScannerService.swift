@@ -192,10 +192,10 @@ public final class ScannerService: Sendable {
 
         if rule.format.isStructuredText {
             do {
-                let data = try Data(contentsOf: url)
+                let data = try PathUtilities.safeReadData(at: url)
                 switch rule.format {
                 case .json:
-                    parsedValue = try JSONCodec.parse(data, allowJSONC: tool.category == .ide)
+                    parsedValue = try JSONCodec.parse(data, allowJSONC: rule.allowJSONC || tool.category == .ide)
                 case .toml:
                     parsedValue = try TOMLCodec.parse(data)
                 case .plist:
@@ -203,6 +203,19 @@ public final class ScannerService: Sendable {
                 default:
                     break
                 }
+            } catch let readErr as PathReadError {
+                parseError = readErr.localizedDescription
+                diagnostics.append(DiagnosticIssue(
+                    severity: .warning,
+                    kind: .unreadable,
+                    toolId: tool.id,
+                    toolName: tool.name,
+                    itemId: rule.id,
+                    scopeLabel: "User",
+                    title: "File exceeds read limit: \(rule.label)",
+                    detail: readErr.localizedDescription,
+                    path: rule.path
+                ))
             } catch {
                 parseError = error.localizedDescription
                 diagnostics.append(DiagnosticIssue(
@@ -466,7 +479,8 @@ public final class ScannerService: Sendable {
         scopeLabel: String,
         projectPath: String? = nil
     ) -> [DiagnosticIssue] {
-        guard let hooksVal = parsed.value(atKeyPath: "hooks") ?? (itemId == "hooks-json" ? parsed : nil) else {
+        guard let hooksVal = parsed.value(atKeyPath: "hooks")
+            ?? ((itemId == "hooks-json" || itemId.hasSuffix("hooks.json")) ? parsed : nil) else {
             return []
         }
 

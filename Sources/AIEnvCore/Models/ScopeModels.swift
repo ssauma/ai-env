@@ -2,16 +2,18 @@ import Foundation
 
 // MARK: - Project & Scope Hierarchy Models
 
-public enum ProjectRegistrationSource: String, Sendable, Equatable, Hashable, CaseIterable {
+public enum ProjectRegistrationSource: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     case claudeJSON
     case codexTOML
     case workspaceFolder
+    case manual
 
     public var displayName: String {
         switch self {
         case .claudeJSON: return "Claude (~/.claude.json)"
         case .codexTOML: return "Codex (~/.codex/config.toml)"
         case .workspaceFolder: return "Workspace"
+        case .manual: return "Manual"
         }
     }
 
@@ -20,6 +22,7 @@ public enum ProjectRegistrationSource: String, Sendable, Equatable, Hashable, Ca
         case .claudeJSON: return "Claude"
         case .codexTOML: return "Codex"
         case .workspaceFolder: return "Workspace"
+        case .manual: return "Manual"
         }
     }
 
@@ -27,9 +30,147 @@ public enum ProjectRegistrationSource: String, Sendable, Equatable, Hashable, Ca
         switch self {
         case .claudeJSON: return "claude-code"
         case .codexTOML: return "codex"
-        case .workspaceFolder: return nil
+        case .workspaceFolder, .manual: return nil
         }
     }
+}
+
+public enum ProjectHarnessComponentStatus: Codable, Sendable, Equatable, Hashable {
+    case valid
+    case symlink(target: String)
+    case brokenSymlink(target: String)
+    case malformed(error: String)
+    case unreadable(reason: String)
+
+    public var isError: Bool {
+        switch self {
+        case .brokenSymlink, .malformed, .unreadable:
+            return true
+        case .valid, .symlink:
+            return false
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .valid: return "Valid"
+        case let .symlink(target): return "Symlink -> \(target)"
+        case let .brokenSymlink(target): return "Broken Symlink -> \(target)"
+        case let .malformed(error): return "Malformed: \(error)"
+        case let .unreadable(reason): return "Unreadable: \(reason)"
+        }
+    }
+}
+
+public struct InheritedGlobalBaseline: Codable, Sendable, Equatable {
+    public let inheritedGlobalTools: [String]
+    public let inheritedGlobalMCPNames: [String]
+    public let inheritedGlobalSkillNames: [String]
+
+    public init(
+        inheritedGlobalTools: [String] = [],
+        inheritedGlobalMCPNames: [String] = [],
+        inheritedGlobalSkillNames: [String] = []
+    ) {
+        self.inheritedGlobalTools = inheritedGlobalTools
+        self.inheritedGlobalMCPNames = inheritedGlobalMCPNames
+        self.inheritedGlobalSkillNames = inheritedGlobalSkillNames
+    }
+
+    public static let empty = InheritedGlobalBaseline()
+}
+
+public enum ProjectGoalPreset: String, Codable, Sendable, CaseIterable, Identifiable {
+    case autoDetected
+    case macOSSwiftApp
+    case typeScriptWeb
+    case backendAPI
+    case cliLibrary
+    case pythonML
+    case strictSecurity
+    case custom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .autoDetected: return "Auto-Detected"
+        case .macOSSwiftApp: return "macOS / Swift App"
+        case .typeScriptWeb: return "TypeScript / Web"
+        case .backendAPI: return "Backend API"
+        case .cliLibrary: return "CLI / Library"
+        case .pythonML: return "Python / ML"
+        case .strictSecurity: return "Strict Security"
+        case .custom: return "Custom"
+        }
+    }
+}
+
+public struct ProjectGoalProfile: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { projectPath }
+    public var projectPath: String
+    public var preset: ProjectGoalPreset
+    public var summary: String
+    public var primaryStacks: [String]
+    public var verificationCommands: [String]
+    public var priorityGoals: [String]
+    public var constraints: [String]
+    public var targetTools: [String]
+    public var preferSharedInstructions: Bool
+    public var updatedAt: Date
+
+    public init(
+        projectPath: String,
+        preset: ProjectGoalPreset = .autoDetected,
+        summary: String = "",
+        primaryStacks: [String] = [],
+        verificationCommands: [String] = [],
+        priorityGoals: [String] = [],
+        constraints: [String] = [],
+        targetTools: [String] = ["claude-code", "codex"],
+        preferSharedInstructions: Bool = false,
+        updatedAt: Date = Date()
+    ) {
+        self.projectPath = projectPath
+        self.preset = preset
+        self.summary = summary
+        self.primaryStacks = primaryStacks
+        self.verificationCommands = verificationCommands
+        self.priorityGoals = priorityGoals
+        self.constraints = constraints
+        self.targetTools = targetTools
+        self.preferSharedInstructions = preferSharedInstructions
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct ProjectRegistryData: Codable, Sendable, Equatable {
+    public var registeredPaths: [String]
+    public var hiddenPaths: [String]
+    public var goalProfiles: [String: ProjectGoalProfile]
+
+    public init(
+        registeredPaths: [String] = [],
+        hiddenPaths: [String] = [],
+        goalProfiles: [String: ProjectGoalProfile] = [:]
+    ) {
+        self.registeredPaths = registeredPaths
+        self.hiddenPaths = hiddenPaths
+        self.goalProfiles = goalProfiles
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case registeredPaths, hiddenPaths, goalProfiles
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        registeredPaths = try c.decodeIfPresent([String].self, forKey: .registeredPaths) ?? []
+        hiddenPaths = try c.decodeIfPresent([String].self, forKey: .hiddenPaths) ?? []
+        goalProfiles = try c.decodeIfPresent([String: ProjectGoalProfile].self, forKey: .goalProfiles) ?? [:]
+    }
+
+    public static let empty = ProjectRegistryData()
 }
 
 public struct ProjectConfigItem: Identifiable, Sendable, Equatable {
@@ -41,6 +182,7 @@ public struct ProjectConfigItem: Identifiable, Sendable, Equatable {
     public let toolName: String
     public let kind: ConfigItemKind
     public let format: ConfigFormat
+    public let allowJSONC: Bool
     public let size: Int64
     public let modifiedAt: Date?
     public let symlinkInfo: SymlinkInfo
@@ -56,6 +198,7 @@ public struct ProjectConfigItem: Identifiable, Sendable, Equatable {
         toolName: String,
         kind: ConfigItemKind,
         format: ConfigFormat,
+        allowJSONC: Bool = false,
         size: Int64,
         modifiedAt: Date?,
         symlinkInfo: SymlinkInfo,
@@ -71,6 +214,7 @@ public struct ProjectConfigItem: Identifiable, Sendable, Equatable {
         self.toolName = toolName
         self.kind = kind
         self.format = format
+        self.allowJSONC = allowJSONC
         self.size = size
         self.modifiedAt = modifiedAt
         self.symlinkInfo = symlinkInfo
@@ -79,13 +223,31 @@ public struct ProjectConfigItem: Identifiable, Sendable, Equatable {
         self.childCount = childCount
     }
 
+    public var componentStatus: ProjectHarnessComponentStatus {
+        if symlinkInfo.isSymlink && symlinkInfo.isBroken {
+            return .brokenSymlink(target: symlinkInfo.target ?? "unknown")
+        }
+        if let parseError, !parseError.isEmpty {
+            let lower = parseError.lowercased()
+            if lower.contains("not readable") || lower.contains("exceeds maximum") || lower.contains("permission") {
+                return .unreadable(reason: parseError)
+            }
+            return .malformed(error: parseError)
+        }
+        if symlinkInfo.isSymlink {
+            return .symlink(target: symlinkInfo.target ?? "")
+        }
+        return .valid
+    }
+
     public func toScannedItem() -> ScannedItem {
         let rule = ConfigItemRule(
             id: "project::\(relativePath)",
             label: "\(URL(fileURLWithPath: projectPath).lastPathComponent) / \(relativePath)",
             path: resolvedURL.path,
             kind: kind,
-            format: format
+            format: format,
+            allowJSONC: allowJSONC
         )
         return ScannedItem(
             toolId: toolId,
@@ -151,6 +313,7 @@ public struct DiscoveredProject: Identifiable, Sendable, Equatable {
     public let mcpServers: [MCPServerEntry]
     public let overridesUserSettings: [ScopeOverrideEntry]
     public let diagnostics: [DiagnosticIssue]
+    public let inheritedBaseline: InheritedGlobalBaseline
 
     public init(
         name: String,
@@ -161,7 +324,8 @@ public struct DiscoveredProject: Identifiable, Sendable, Equatable {
         items: [ProjectConfigItem],
         mcpServers: [MCPServerEntry],
         overridesUserSettings: [ScopeOverrideEntry],
-        diagnostics: [DiagnosticIssue]
+        diagnostics: [DiagnosticIssue],
+        inheritedBaseline: InheritedGlobalBaseline = .empty
     ) {
         self.id = path
         self.name = name
@@ -173,10 +337,38 @@ public struct DiscoveredProject: Identifiable, Sendable, Equatable {
         self.mcpServers = mcpServers
         self.overridesUserSettings = overridesUserSettings
         self.diagnostics = diagnostics
+        self.inheritedBaseline = inheritedBaseline
     }
 
     public var hasConflictsOrErrors: Bool {
         !diagnostics.isEmpty || overridesUserSettings.contains(where: \.isConflict) || !directoryExists
+    }
+
+    public var isHarnessEmpty: Bool {
+        items.isEmpty && mcpServers.isEmpty
+    }
+
+    public var detectedToolIds: [String] {
+        var ids = Set(items.map(\.toolId))
+        ids.formUnion(mcpServers.map(\.toolId))
+        for src in registrationSources {
+            if let toolId = src.toolId {
+                ids.insert(toolId)
+            }
+        }
+        return ids.sorted()
+    }
+
+    public var instructionItems: [ProjectConfigItem] {
+        items.filter { $0.kind == .rules }
+    }
+
+    public var skillAndPromptItems: [ProjectConfigItem] {
+        items.filter { $0.kind == .skills || $0.kind == .prompts || $0.kind == .agents }
+    }
+
+    public var hookAndSettingsItems: [ProjectConfigItem] {
+        items.filter { $0.kind == .hooks || $0.kind == .settings || $0.kind == .mcp }
     }
 }
 
