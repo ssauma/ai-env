@@ -72,12 +72,12 @@ struct AIEnvApp: App {
     var body: some Scene {
         Window("AIEnv", id: "main") {
             ContentView(store: store)
-                .frame(minWidth: 1120, minHeight: 740)
+                .frame(minWidth: 640, minHeight: 520)
                 .task {
                     await store.ensureInitialScanLoaded()
                 }
         }
-        .defaultSize(width: 1320, height: 840)
+        .defaultSize(width: 1020, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("AIEnv") {

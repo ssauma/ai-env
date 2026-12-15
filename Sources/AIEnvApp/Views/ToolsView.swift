@@ -45,7 +45,7 @@ struct ToolsView: View {
     var body: some View {
         HSplitView {
             toolListPane
-                .frame(minWidth: 260, idealWidth: 290, maxWidth: 340)
+                .frame(minWidth: 180, idealWidth: 240, maxWidth: 320)
             toolDetailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -130,7 +130,7 @@ struct ToolsView: View {
                 Divider()
                 HSplitView {
                     itemsListPane(tool)
-                        .frame(minWidth: 250, idealWidth: 280, maxWidth: 350)
+                        .frame(minWidth: 180, idealWidth: 230, maxWidth: 320)
                     itemInspectorPane(tool: tool, item: selectedItem)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

@@ -192,7 +192,7 @@ public final class AIEnvMCPServer: Sendable {
             ]),
             "serverInfo": .object([
                 "name": .string("ai-env"),
-                "version": .string("1.0.0")
+                "version": .string("1.0.1")
             ]),
             "instructions": .string("Use AIEnv tools to inspect fragmented local AI settings, compare cross-provider drift (settings, MCP, skills), diagnose broken links or syntax errors, and create/diff safe snapshots. Secrets and auth files are automatically redacted.")
         ]))

@@ -86,6 +86,8 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(claudeInv.arguments.contains("-p"))
         XCTAssertTrue(claudeInv.arguments.contains("--no-session-persistence"))
         XCTAssertTrue(claudeInv.arguments.contains("--tools"))
+        XCTAssertTrue(claudeInv.arguments.contains("--strict-mcp-config"))
+        XCTAssertTrue(claudeInv.arguments.contains("--disable-slash-commands"))
         XCTAssertEqual(claudeInv.standardInput, "hello")
 
         let codex = DetectedCLIAssessor(kind: .codex, executablePath: "/opt/homebrew/bin/codex", version: "0.170")
@@ -93,6 +95,8 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(codexInv.arguments.contains("read-only"))
         XCTAssertTrue(codexInv.arguments.contains("--ephemeral"))
         XCTAssertTrue(codexInv.arguments.contains("--skip-git-repo-check"))
+        XCTAssertTrue(codexInv.arguments.contains("--ignore-rules"))
+        XCTAssertTrue(codexInv.arguments.contains("mcp_servers={}"))
         XCTAssertEqual(codexInv.standardInput, "hello")
 
         let agy = DetectedCLIAssessor(kind: .antigravity, executablePath: "/Users/developer/.gemini/bin/agy", version: "1.0")
@@ -100,6 +104,12 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(agyInv.arguments.contains("--print"))
         XCTAssertTrue(agyInv.arguments.contains("plan"))
         XCTAssertTrue(agyInv.arguments.contains("--disable-slash-commands"))
+
+        let gemini = DetectedCLIAssessor(kind: .geminiCLI, executablePath: "/opt/homebrew/bin/gemini", version: "0.1")
+        let geminiInv = service.buildInvocation(for: gemini, prompt: "hello", workingDirectory: workDir)
+        XCTAssertTrue(geminiInv.arguments.contains("-s"))
+        XCTAssertTrue(geminiInv.arguments.contains("-p"))
+        XCTAssertEqual(geminiInv.standardInput, "hello")
     }
 
     func testParseOutputsParallelExecutionAndHistoryPersistence() async throws {
@@ -197,5 +207,44 @@ final class AssessmentServiceTests: XCTestCase {
         let mcpResp = try JSONCodec.parse(try XCTUnwrap(mcpServer.handleRequestLine(mcpCall)))
         let text = try XCTUnwrap(mcpResp.value(atKeyPath: "result.content")?.arrayValue?.first?.value(atKeyPath: "text")?.stringValue)
         XCTAssertTrue(text.contains("sharedHeadingOverlap"))
+    }
+
+    func testCLIProcessOutputCombinedErrorMessagePrioritizesStdoutFailureOverStderrWarning() {
+        let authFailureOutput = CLIProcessOutput(
+            exitCode: 1,
+            stdout: "Failed to authenticate: this login reached its time limit. Run `claude auth login` with token sk-proj-secretValue123456.",
+            stderr: "Permission allow rule \"Write(*)\" lets Write run without asking only in the working directories."
+        )
+        let msg = authFailureOutput.combinedErrorMessage
+        XCTAssertTrue(msg.hasPrefix("Failed to authenticate:"))
+        XCTAssertTrue(msg.contains("claude auth login"))
+        XCTAssertTrue(msg.contains("[stderr] Permission allow rule"))
+        XCTAssertFalse(msg.contains("sk-proj-secretValue123456"))
+
+        let stderrOnly = CLIProcessOutput(exitCode: 1, stdout: "", stderr: "fatal: repository error")
+        XCTAssertEqual(stderrOnly.combinedErrorMessage, "fatal: repository error")
+
+        let stdoutOnly = CLIProcessOutput(exitCode: 1, stdout: "Login expired", stderr: "")
+        XCTAssertEqual(stdoutOnly.combinedErrorMessage, "Login expired")
+    }
+
+    func testEnrichedEnvironmentAddsHomebrewAndStripsCLAUDECODE() {
+        let fakeHome = URL(fileURLWithPath: "/tmp/fake-home-env", isDirectory: true)
+        let env = CLIAssessmentService.enrichedEnvironment(
+            forExecutable: "/opt/homebrew/bin/codex",
+            base: [
+                "PATH": "/usr/bin:/bin",
+                "CLAUDECODE": "1",
+                "HOME": fakeHome.path
+            ],
+            homeDirectory: fakeHome
+        )
+
+        XCTAssertNil(env["CLAUDECODE"])
+        let pathParts = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        XCTAssertTrue(pathParts.contains("/usr/bin"))
+        XCTAssertTrue(pathParts.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(pathParts.contains("/usr/local/bin"))
+        XCTAssertTrue(pathParts.contains(fakeHome.appendingPathComponent(".local/bin").path))
     }
 }

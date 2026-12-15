@@ -311,7 +311,7 @@ private struct RepoDetailInstallSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 820, height: 680)
+        .frame(minWidth: 540, idealWidth: 760, maxWidth: 900, minHeight: 480, idealHeight: 640)
         .task {
             if selectedCLIId.isEmpty, let first = store.detectedCLIs.first {
                 selectedCLIId = first.id
@@ -382,7 +382,15 @@ private struct RepoDetailInstallSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let aiError {
-                Text(aiError).font(.caption).foregroundStyle(.red)
+                Text(aiError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.25)))
             } else if let aiResult {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -437,11 +445,24 @@ private struct RepoDetailInstallSheet: View {
                         .controlSize(.small)
                     }
                     if let suggestedCmd = aiResult.suggestedInstallCommand, !suggestedCmd.isEmpty {
-                        Button("Use AI-Suggested Command: \(suggestedCmd)") {
-                            cliCommandText = suggestedCmd
+                        let cmdWarnings = GitHubDiscoverService.detectDangerousCommandWarnings(in: suggestedCmd)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Use AI-Suggested Command: \(suggestedCmd)") {
+                                cliCommandText = suggestedCmd
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if !cmdWarnings.isEmpty {
+                                Label(
+                                    "Caution: \(cmdWarnings.joined(separator: "; "))",
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                 }
                 .padding(12)

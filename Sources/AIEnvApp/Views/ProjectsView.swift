@@ -63,7 +63,7 @@ struct ProjectsView: View {
     var body: some View {
         HSplitView {
             masterPane
-                .frame(minWidth: 275, idealWidth: 315, maxWidth: 390)
+                .frame(minWidth: 200, idealWidth: 260, maxWidth: 360)
 
             detailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -552,11 +552,7 @@ private struct ProjectStructureTabView: View {
         let skillTotal = project.skillAndPromptItems.reduce(0) { $0 + ($1.format == .directory ? max(1, $1.childCount) : 1) }
 
         return LazyVGrid(columns: [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12)
+            GridItem(.adaptive(minimum: 145, maximum: 260), spacing: 12)
         ], spacing: 12) {
             HarnessTile(
                 title: "Detected Tools",
@@ -1093,7 +1089,7 @@ private struct ProjectItemInspectSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 740, height: 540)
+        .frame(minWidth: 500, idealWidth: 680, maxWidth: 840, minHeight: 440, idealHeight: 520)
     }
 }
 
