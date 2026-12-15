@@ -112,7 +112,7 @@ public final class AppUpdateService: Sendable {
 
     public func currentInstalledInfo(bundle: Bundle = .main) -> InstalledAppVersionInfo {
         let info = bundle.infoDictionary ?? [:]
-        let version = (info["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let version = (info["CFBundleShortVersionString"] as? String) ?? "1.0.1"
         let shortCommit = (info["AIEnvGitCommit"] as? String) ?? "dev"
         let fullCommit = (info["AIEnvGitFullCommit"] as? String) ?? ""
         let repoURL = (info["AIEnvRepoURL"] as? String) ?? Self.defaultRepoURL

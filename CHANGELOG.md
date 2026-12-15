@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- GitHub community health standards (`LICENSE`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue & PR templates)
-- GitHub Actions macOS CI workflow (`swift test`, release bundle build, CLI smoke test) and Dependabot configuration
+## [1.0.1] - 2026-12-16
+
+### Added
+- Consolidated 9 fragmented sidebar sections into 5 unified workspaces (`Overview`, `Projects`, `Environment`, `Discover`, `Settings`) with full R1 stability/security hardening traceability (`docs/AUDIT_RECORD.md`).
+- Added `Projects` workspace (`ProjectRegistryService`, `ProjectScopeScanner`, `HarnessAssessmentService`, `HarnessGoalInferenceService`, `HarnessImprovementService`) with project list, at-a-glance harness structure view, 6-category harness assessment, and goal-aligned improvements with `0700` atomic rollback batches across UI, MCP, and CLI.
+- Added 36 official Light/Dark bundled provider PNG icons (`ProviderIconCatalog`) across all tool and provider views.
+- Added GitHub community health standards (`LICENSE`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue & PR templates), macOS CI workflow, and Dependabot configuration.
+
+### Fixed & Hardened
+- Surfaced fatal CLI `stdout` failures ahead of benign `stderr` warnings (`CLIProcessOutput.combinedErrorMessage`) and enriched `PATH` for macOS GUI `.app` CLI launches (`CLIAssessmentService.enrichedEnvironment`).
+- Hardened AI pre-install investigation against untrusted repository prompt-injection (`<untrusted_repository_context>`, `--strict-mcp-config`, `--disable-slash-commands`, Codex `--ignore-rules` / `mcp_servers={}`, Gemini `-s`) and flagged dangerous shell install patterns (`curl|sh`, `base64|sh`, `eval`, `sudo`, `rm -rf`).
+- Enabled compact portrait HD window resizing (`640×520` minimum), flexible modal sheets, adaptive grids, and responsive horizontal-to-vertical `OverviewView` KPI cards & header (`ViewThatFits`).
 
 ## [1.0.0] - 2026-12-05
 

@@ -49,7 +49,7 @@ GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
 GIT_FULL_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo "")"
 REPO_URL="https://github.com/ssauma/ai-env.git"
 REPO_SLUG="ssauma/ai-env"
-APP_VERSION="1.0.0"
+APP_VERSION="1.0.1"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,7 +75,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>

@@ -23,36 +23,55 @@ struct OverviewView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("AI Environment")
-                    .font(.largeTitle.bold())
-                Text("Monitor global tools, inspect project harnesses, compare provider drift, and manage backups.")
-                    .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                headerTitleBlock
+                Spacer(minLength: 16)
+                headerActionButtons
             }
-            Spacer()
-            HStack(spacing: 10) {
-                Button {
-                    store.openProject(tab: .structure)
-                } label: {
-                    Label("Projects", systemImage: "folder.badge.gearshape")
-                }
-                .buttonStyle(.bordered)
 
-                Button {
-                    store.openCompare(tab: .mcp)
-                } label: {
-                    Label("Compare & Sync", systemImage: "rectangle.split.3x1")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    store.openCleanup(subTab: .diagnostics)
-                } label: {
-                    Label("Cleanup & Instructions", systemImage: "shield.checkered")
-                }
-                .buttonStyle(.borderedProminent)
+            VStack(alignment: .leading, spacing: 12) {
+                headerTitleBlock
+                headerActionButtons
             }
+        }
+    }
+
+    private var headerTitleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("AI Environment")
+                .font(.largeTitle.bold())
+            Text("Monitor global tools, inspect project harnesses, compare provider drift, and manage backups.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headerActionButtons: some View {
+        HStack(spacing: 10) {
+            Button {
+                store.openProject(tab: .structure)
+            } label: {
+                Label("Projects", systemImage: "folder.badge.gearshape")
+            }
+            .buttonStyle(.bordered)
+            .fixedSize()
+
+            Button {
+                store.openCompare(tab: .mcp)
+            } label: {
+                Label("Compare & Sync", systemImage: "rectangle.split.3x1")
+            }
+            .buttonStyle(.bordered)
+            .fixedSize()
+
+            Button {
+                store.openCleanup(subTab: .diagnostics)
+            } label: {
+                Label("Cleanup & Instructions", systemImage: "shield.checkered")
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
         }
     }
 
@@ -97,6 +116,19 @@ struct OverviewView: View {
     }
 
     private var kpiCardsSection: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                kpiCardsContent(compactRow: false)
+            }
+
+            VStack(spacing: 10) {
+                kpiCardsContent(compactRow: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func kpiCardsContent(compactRow: Bool) -> some View {
         let detectedCount = scan?.installedTools.count ?? 0
         let totalRulesetCount = scan?.tools.count ?? 0
         let mcpCount = (scan?.mcpServers.count ?? 0) + store.projectScopeResult.totalProjectMCPs
@@ -107,60 +139,68 @@ struct OverviewView: View {
         let projectIssues = store.projectScopeResult.projects.filter(\.hasConflictsOrErrors).count
         let latestSnap = store.snapshots.first
 
-        return LazyVGrid(columns: [
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14)
-        ], spacing: 14) {
-            KPICard(
+        let items: [KPIItem] = [
+            KPIItem(
+                id: "projects",
                 title: "Projects",
                 value: "\(activeProjects) / \(totalProjects)",
                 subtitle: projectIssues == 0 ? "All projects clean" : "\(projectIssues) need attention",
                 symbol: "folder.badge.gearshape",
-                tint: projectIssues == 0 ? .blue : .orange
-            )
-            .onTapGesture { store.openProject(tab: .structure) }
-
-            KPICard(
+                tint: projectIssues == 0 ? .blue : .orange,
+                action: { store.openProject(tab: .structure) }
+            ),
+            KPIItem(
+                id: "tools",
                 title: "Detected Tools",
                 value: "\(detectedCount) / \(totalRulesetCount)",
                 subtitle: "\(store.instructionInventory.documents.count) global instruction docs",
                 symbol: "cpu",
-                tint: .indigo
-            )
-            .onTapGesture {
-                store.selectedEnvironmentTab = .tools
-                store.selectedSection = .environment
-            }
-
-            KPICard(
+                tint: .indigo,
+                action: {
+                    store.selectedEnvironmentTab = .tools
+                    store.selectedSection = .environment
+                }
+            ),
+            KPIItem(
+                id: "mcp",
                 title: "MCP Servers",
                 value: "\(mcpUniqueCount)",
                 subtitle: "\(mcpCount) User + Project entries",
                 symbol: "point.3.connected.trianglepath.dotted",
-                tint: .purple
-            )
-            .onTapGesture { store.openCompare(tab: .mcp) }
-
-            KPICard(
+                tint: .purple,
+                action: { store.openCompare(tab: .mcp) }
+            ),
+            KPIItem(
+                id: "duplicates",
                 title: "Skill Duplicates",
                 value: "\(dupCount)",
                 subtitle: dupCount == 0 ? "All centralized" : "Review in Cleanup",
                 symbol: "square.stack.3d.down.right",
-                tint: dupCount == 0 ? .teal : .orange
-            )
-            .onTapGesture { store.openCleanup(subTab: .centralize) }
-
-            KPICard(
+                tint: dupCount == 0 ? .teal : .orange,
+                action: { store.openCleanup(subTab: .centralize) }
+            ),
+            KPIItem(
+                id: "backups",
                 title: "Backups",
                 value: "\(store.snapshots.count)",
                 subtitle: latestSnap.map { "Latest: \($0.manifest.label)" } ?? "No snapshots yet",
                 symbol: "externaldrive",
-                tint: .green
+                tint: .green,
+                action: { store.openSettings(.backups) }
             )
-            .onTapGesture { store.openSettings(.backups) }
+        ]
+
+        ForEach(items) { item in
+            KPICard(
+                title: item.title,
+                value: item.value,
+                subtitle: item.subtitle,
+                symbol: item.symbol,
+                tint: item.tint,
+                compactRow: compactRow
+            )
+            .frame(minWidth: compactRow ? nil : 142, maxWidth: .infinity)
+            .onTapGesture(perform: item.action)
         }
     }
 
@@ -356,32 +396,76 @@ struct OverviewView: View {
     }
 }
 
+private struct KPIItem: Identifiable {
+    let id: String
+    let title: String
+    let value: String
+    let subtitle: String
+    let symbol: String
+    let tint: Color
+    let action: () -> Void
+}
+
 private struct KPICard: View {
     let title: String
     let value: String
     let subtitle: String
     let symbol: String
     let tint: Color
+    var compactRow: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: symbol)
-                    .foregroundStyle(tint)
+        Group {
+            if compactRow {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(value)
+                        .font(.title3.bold().monospacedDigit())
+                        .lineLimit(1)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(title)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: symbol)
+                            .foregroundStyle(tint)
+                    }
+                    Text(value)
+                        .font(.title2.bold())
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(14)
             }
-            Text(value)
-                .font(.title2.bold())
-                .lineLimit(1)
-            Text(subtitle)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
