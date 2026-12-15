@@ -220,6 +220,7 @@ struct MenuBarPopoverView: View {
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                         Spacer()
+                        ToolIconView(toolId: change.toolId, provider: "", fallbackSymbol: "bolt", size: 14)
                         Text(change.toolName)
                             .font(.caption2)
                             .foregroundStyle(.secondary)

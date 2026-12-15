@@ -175,6 +175,7 @@ struct ScopesCleanupView: View {
                         .font(.headline)
                     StatusBadge(text: issue.scopeLabel ?? "User", color: issue.projectPath == nil ? .blue : .orange)
                     StatusBadge(text: issue.kind.displayName, color: .secondary)
+                    ToolIconView(toolId: issue.toolId, provider: "", fallbackSymbol: "wrench", size: 16)
                     StatusBadge(text: issue.toolName, color: .indigo)
                 }
                 Text(issue.detail)
@@ -342,6 +343,7 @@ struct ScopesCleanupView: View {
                             ? "Hub"
                             : (loc.isBrokenSymlink ? "Broken" : (loc.isSymlink ? "Symlink" : "Local Copy"))
                         HStack(spacing: 4) {
+                            ToolIconView(toolId: loc.toolId, provider: "", fallbackSymbol: "cpu", size: 14)
                             Text(loc.toolName)
                                 .fontWeight(.medium)
                             Text("(\(stateLabel))")

@@ -107,6 +107,7 @@ struct DiagnosticRepairSheet: View {
                 Text(issue.title)
                     .font(.title2.bold())
                 HStack(spacing: 8) {
+                    ToolIconView(toolId: issue.toolId, provider: "", fallbackSymbol: "wrench", size: 18)
                     StatusBadge(text: issue.toolName, color: .blue)
                     StatusBadge(text: issue.kind.rawValue, color: .secondary)
                     if let path = issue.path {

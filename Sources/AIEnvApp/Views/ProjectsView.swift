@@ -219,12 +219,15 @@ struct ProjectsView: View {
                         .foregroundStyle(.red)
                 } else {
                     ForEach(project.detectedToolIds.prefix(3), id: \.self) { toolId in
-                        Text(shortToolLabel(toolId))
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.blue.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.blue)
+                        HStack(spacing: 3) {
+                            ToolIconView(toolId: toolId, provider: "", fallbackSymbol: "cpu", size: 12)
+                            Text(shortToolLabel(toolId))
+                        }
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.blue.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.blue)
                     }
                     if project.detectedToolIds.count > 3 {
                         Text("+\(project.detectedToolIds.count - 3)")
@@ -715,6 +718,7 @@ private struct ProjectStructureTabView: View {
                         HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
+                                    ToolIconView(toolId: mcp.toolId, provider: "", fallbackSymbol: "server.rack", size: 18)
                                     Text(mcp.name)
                                         .font(.headline)
                                     StatusBadge(text: mcp.toolName, color: .blue)
@@ -780,6 +784,7 @@ private struct ProjectStructureTabView: View {
                                 text: ov.isConflict ? "Conflict" : (ov.userValue == nil ? "Project Only" : "Matches User"),
                                 color: ov.isConflict ? .orange : (ov.userValue == nil ? .blue : .green)
                             )
+                            ToolIconView(toolId: ov.toolId, provider: "", fallbackSymbol: "slider.horizontal.3", size: 16)
                             Text("\(ov.toolName) • \(ov.keyName)")
                                 .font(.caption.weight(.medium))
                             Spacer()
@@ -876,8 +881,12 @@ private struct ProjectStructureTabView: View {
         let statusColor: Color = status.isError ? .red : (item.symlinkInfo.isSymlink ? .blue : .green)
 
         return HStack(alignment: .center, spacing: 12) {
-            Image(systemName: item.format == .directory ? "folder.fill" : "doc.text")
-                .foregroundStyle(status.isError ? .red : (item.format == .directory ? .blue : .secondary))
+            ToolIconView(
+                toolId: item.toolId,
+                provider: "",
+                fallbackSymbol: item.format == .directory ? "folder.fill" : "doc.text",
+                size: 20
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
@@ -1659,12 +1668,17 @@ private struct ProjectImproveTabView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(selectableTools, id: \.id) { tool in
-                    Toggle(tool.name, isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { targetTools.contains(tool.id) },
                         set: { isOn in
                             if isOn { targetTools.insert(tool.id) } else { targetTools.remove(tool.id) }
                         }
-                    ))
+                    )) {
+                        HStack(spacing: 5) {
+                            ToolIconView(toolId: tool.id, provider: "", fallbackSymbol: "cpu", size: 14)
+                            Text(tool.name)
+                        }
+                    }
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
                 }
