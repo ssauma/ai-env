@@ -61,7 +61,7 @@ struct DiagnosticRepairSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 820, height: 640)
+        .frame(minWidth: 540, idealWidth: 760, maxWidth: 900, minHeight: 480, idealHeight: 620)
         .onAppear {
             analysis = store.analyzeDiagnostic(issue)
             if selectedCLIId.isEmpty, let first = store.detectedCLIs.first {
@@ -358,6 +358,6 @@ private struct FixDiffPreviewSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 780, height: 560)
+        .frame(minWidth: 520, idealWidth: 720, maxWidth: 860, minHeight: 440, idealHeight: 540)
     }
 }

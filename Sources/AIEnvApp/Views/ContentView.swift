@@ -21,7 +21,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 sidebarFooter
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 260)
         } detail: {
             Group {
                 switch store.selectedSection {

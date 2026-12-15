@@ -375,7 +375,7 @@ private struct SnapshotRestoreSheet: View {
                         .tag(item.id)
                     }
                     .listStyle(.inset)
-                    .frame(minWidth: 330, idealWidth: 380)
+                    .frame(minWidth: 220, idealWidth: 300)
 
                     Group {
                         if let diff = activeDiff {
@@ -427,7 +427,7 @@ private struct SnapshotRestoreSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 920, height: 640)
+        .frame(minWidth: 560, idealWidth: 820, maxWidth: 1040, minHeight: 460, idealHeight: 620)
         .task {
             let ss = store.snapshotService
             let rec = record

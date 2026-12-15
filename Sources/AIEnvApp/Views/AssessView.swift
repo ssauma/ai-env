@@ -587,7 +587,7 @@ private struct OptimizationDiffSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 860, height: 640)
+        .frame(minWidth: 540, idealWidth: 780, maxWidth: 920, minHeight: 480, idealHeight: 620)
         .onAppear {
             currentText = store.loadCurrentInstructionText(for: proposal)
             editedOptimized = proposal.optimizedContent.hasSuffix("\n")

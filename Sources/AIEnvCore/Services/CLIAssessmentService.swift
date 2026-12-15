@@ -229,7 +229,9 @@ public final class CLIAssessmentService: Sendable {
                     "-p",
                     "--output-format", "text",
                     "--no-session-persistence",
-                    "--tools", ""
+                    "--tools", "",
+                    "--strict-mcp-config",
+                    "--disable-slash-commands"
                 ],
                 standardInput: prompt,
                 workingDirectory: workingDirectory
@@ -243,6 +245,8 @@ public final class CLIAssessmentService: Sendable {
                     "--sandbox", "read-only",
                     "--skip-git-repo-check",
                     "--ephemeral",
+                    "--ignore-rules",
+                    "-c", "mcp_servers={}",
                     "--color", "never",
                     "-"
                 ],
@@ -267,7 +271,7 @@ public final class CLIAssessmentService: Sendable {
         case .geminiCLI:
             return CLIInvocation(
                 executable: assessor.executablePath,
-                arguments: ["-p", ""],
+                arguments: ["-s", "-p", ""],
                 standardInput: prompt,
                 workingDirectory: workingDirectory
             )

@@ -86,6 +86,8 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(claudeInv.arguments.contains("-p"))
         XCTAssertTrue(claudeInv.arguments.contains("--no-session-persistence"))
         XCTAssertTrue(claudeInv.arguments.contains("--tools"))
+        XCTAssertTrue(claudeInv.arguments.contains("--strict-mcp-config"))
+        XCTAssertTrue(claudeInv.arguments.contains("--disable-slash-commands"))
         XCTAssertEqual(claudeInv.standardInput, "hello")
 
         let codex = DetectedCLIAssessor(kind: .codex, executablePath: "/opt/homebrew/bin/codex", version: "0.170")
@@ -93,6 +95,8 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(codexInv.arguments.contains("read-only"))
         XCTAssertTrue(codexInv.arguments.contains("--ephemeral"))
         XCTAssertTrue(codexInv.arguments.contains("--skip-git-repo-check"))
+        XCTAssertTrue(codexInv.arguments.contains("--ignore-rules"))
+        XCTAssertTrue(codexInv.arguments.contains("mcp_servers={}"))
         XCTAssertEqual(codexInv.standardInput, "hello")
 
         let agy = DetectedCLIAssessor(kind: .antigravity, executablePath: "/Users/developer/.gemini/bin/agy", version: "1.0")
@@ -100,6 +104,12 @@ final class AssessmentServiceTests: XCTestCase {
         XCTAssertTrue(agyInv.arguments.contains("--print"))
         XCTAssertTrue(agyInv.arguments.contains("plan"))
         XCTAssertTrue(agyInv.arguments.contains("--disable-slash-commands"))
+
+        let gemini = DetectedCLIAssessor(kind: .geminiCLI, executablePath: "/opt/homebrew/bin/gemini", version: "0.1")
+        let geminiInv = service.buildInvocation(for: gemini, prompt: "hello", workingDirectory: workDir)
+        XCTAssertTrue(geminiInv.arguments.contains("-s"))
+        XCTAssertTrue(geminiInv.arguments.contains("-p"))
+        XCTAssertEqual(geminiInv.standardInput, "hello")
     }
 
     func testParseOutputsParallelExecutionAndHistoryPersistence() async throws {

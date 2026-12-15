@@ -311,7 +311,7 @@ private struct RepoDetailInstallSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 820, height: 680)
+        .frame(minWidth: 540, idealWidth: 760, maxWidth: 900, minHeight: 480, idealHeight: 640)
         .task {
             if selectedCLIId.isEmpty, let first = store.detectedCLIs.first {
                 selectedCLIId = first.id
@@ -445,11 +445,24 @@ private struct RepoDetailInstallSheet: View {
                         .controlSize(.small)
                     }
                     if let suggestedCmd = aiResult.suggestedInstallCommand, !suggestedCmd.isEmpty {
-                        Button("Use AI-Suggested Command: \(suggestedCmd)") {
-                            cliCommandText = suggestedCmd
+                        let cmdWarnings = GitHubDiscoverService.detectDangerousCommandWarnings(in: suggestedCmd)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Use AI-Suggested Command: \(suggestedCmd)") {
+                                cliCommandText = suggestedCmd
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if !cmdWarnings.isEmpty {
+                                Label(
+                                    "Caution: \(cmdWarnings.joined(separator: "; "))",
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                 }
                 .padding(12)

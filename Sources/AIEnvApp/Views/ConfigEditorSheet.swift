@@ -99,7 +99,7 @@ struct ConfigEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 820, height: 620)
+        .frame(minWidth: 540, idealWidth: 760, maxWidth: 920, minHeight: 460, idealHeight: 600)
         .task {
             do {
                 let doc = try store.editor.loadEditableContent(for: item)
