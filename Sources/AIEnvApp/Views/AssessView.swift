@@ -157,7 +157,8 @@ struct AssessView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 12)], spacing: 12) {
                     ForEach(inventory.documents) { doc in
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            HStack(spacing: 8) {
+                                ToolIconView(toolId: doc.toolId, provider: "", fallbackSymbol: "doc.text", size: 18)
                                 Text(doc.toolName)
                                     .font(.headline)
                                 Spacer()
@@ -238,13 +239,16 @@ struct AssessView: View {
                                 if isOn { selectedCLIIds.insert(cli.id) } else { selectedCLIIds.remove(cli.id) }
                             }
                         )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(cli.name)
-                                    .font(.subheadline.weight(.medium))
-                                Text("\(cli.provider) • \(cli.version)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                            HStack(spacing: 8) {
+                                ToolIconView(toolId: cli.id, provider: cli.provider, fallbackSymbol: "terminal", size: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(cli.name)
+                                        .font(.subheadline.weight(.medium))
+                                    Text("\(cli.provider) • \(cli.version)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
                         .toggleStyle(.checkbox)

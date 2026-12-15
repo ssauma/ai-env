@@ -466,9 +466,18 @@ struct CompareView: View {
                                     Button {
                                         store.openTool(col.id)
                                     } label: {
-                                        Text(col.name)
-                                            .font(.headline)
-                                            .frame(width: 135, alignment: .leading)
+                                        HStack(spacing: 6) {
+                                            ToolIconView(
+                                                toolId: col.id,
+                                                provider: col.provider,
+                                                fallbackSymbol: col.symbolName,
+                                                size: 18
+                                            )
+                                            Text(col.name)
+                                                .font(.headline)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(width: 135, alignment: .leading)
                                     }
                                     .buttonStyle(.plain)
                                 }

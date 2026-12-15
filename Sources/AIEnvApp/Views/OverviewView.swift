@@ -278,7 +278,13 @@ struct OverviewView: View {
                     ForEach(providers, id: \.self) { provider in
                         let tools = grouped[provider] ?? []
                         VStack(alignment: .leading, spacing: 10) {
-                            HStack {
+                            HStack(spacing: 8) {
+                                ToolIconView(
+                                    toolId: "",
+                                    provider: provider,
+                                    fallbackSymbol: "square.grid.2x2",
+                                    size: 18
+                                )
                                 Text(provider)
                                     .font(.headline)
                                 Spacer()
