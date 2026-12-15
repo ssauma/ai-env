@@ -317,8 +317,7 @@ public final class GitHubDiscoverService: Sendable {
         let invocation = assessmentService.buildInvocation(for: assessor, prompt: prompt, workingDirectory: scratchDir)
         let output = try await processExecutor(invocation, timeoutSeconds)
         guard output.exitCode == 0 else {
-            let err = output.stderr.isEmpty ? output.stdout : output.stderr
-            throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: err)
+            throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: output.combinedErrorMessage)
         }
 
         let trimmed = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)

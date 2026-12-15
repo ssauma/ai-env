@@ -30,6 +30,34 @@ public struct CLIProcessOutput: Sendable, Equatable {
         self.stdout = stdout
         self.stderr = stderr
     }
+
+    /// Combines redacted `stdout` and `stderr` for non-zero exit diagnostics, prioritizing fatal messages when one stream holds only a benign warning.
+    public var combinedErrorMessage: String {
+        let out = SecretRedactor.redactInlineSecrets(stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+        let err = SecretRedactor.redactInlineSecrets(stderr).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if out.isEmpty && err.isEmpty { return "" }
+        if out.isEmpty { return err }
+        if err.isEmpty { return out }
+        if out == err { return out }
+
+        let outFatal = Self.containsFatalErrorIndicator(out)
+        let errFatal = Self.containsFatalErrorIndicator(err)
+        if outFatal && !errFatal {
+            return "\(out)\n[stderr] \(err)"
+        }
+        return "\(err)\n[stdout] \(out)"
+    }
+
+    private static func containsFatalErrorIndicator(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let indicators = [
+            "failed", "error", "authenticate", "unauthorized",
+            "expired", "login", "invalid", "denied",
+            "not found", "timed out", "quota", "rate limit"
+        ]
+        return indicators.contains { lower.contains($0) }
+    }
 }
 
 public enum CLIAssessmentError: Error, LocalizedError, Sendable {
@@ -125,6 +153,7 @@ public final class CLIAssessmentService: Sendable {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = ["--version"]
+        proc.environment = Self.enrichedEnvironment(forExecutable: executable, homeDirectory: homeDirectory)
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
@@ -154,6 +183,7 @@ public final class CLIAssessmentService: Sendable {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = ["list"]
+        proc.environment = Self.enrichedEnvironment(forExecutable: executable, homeDirectory: homeDirectory)
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
@@ -343,7 +373,7 @@ public final class CLIAssessmentService: Sendable {
             let output = try await processExecutor(invocation, timeoutSeconds)
             let duration = Date().timeIntervalSince(start)
             guard output.exitCode == 0 else {
-                let errMsg = output.stderr.isEmpty ? output.stdout : output.stderr
+                let errMsg = output.combinedErrorMessage
                 let errorReport = AssessmentReport(
                     overallScore: nil,
                     summary: "CLI execution failed.",
@@ -495,12 +525,51 @@ public final class CLIAssessmentService: Sendable {
 
     // MARK: - Live Process Runner
 
+    /// Builds a clean environment for child CLIs launched from a macOS GUI app (preserving Homebrew/user bin paths and stripping `CLAUDECODE`).
+    public static func enrichedEnvironment(
+        forExecutable executable: String,
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String: String] {
+        var env = base
+        env.removeValue(forKey: "CLAUDECODE")
+
+        let existing = (env["PATH"] ?? "")
+            .split(separator: ":")
+            .map(String.init)
+        let execDir = URL(fileURLWithPath: executable).deletingLastPathComponent().path
+        let extraDirs = [
+            execDir,
+            homeDirectory.appendingPathComponent(".local/bin").path,
+            homeDirectory.appendingPathComponent(".gemini/bin").path,
+            homeDirectory.appendingPathComponent(".volta/bin").path,
+            homeDirectory.appendingPathComponent(".asdf/shims").path,
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+
+        var merged: [String] = []
+        var seen: Set<String> = []
+        for dir in (existing + extraDirs) where !dir.isEmpty {
+            if seen.insert(dir).inserted {
+                merged.append(dir)
+            }
+        }
+        env["PATH"] = merged.joined(separator: ":")
+        return env
+    }
+
     public static let liveProcessExecutor: CLIProcessExecutor = { invocation, timeoutSeconds in
         try await runProcessAsync(
             executable: invocation.executable,
             arguments: invocation.arguments,
             workingDirectory: invocation.workingDirectory,
-            environment: nil,
+            environment: enrichedEnvironment(forExecutable: invocation.executable),
             standardInput: invocation.standardInput,
             timeoutSeconds: timeoutSeconds,
             timeoutError: { CLIAssessmentError.timedOut(seconds: $0) }

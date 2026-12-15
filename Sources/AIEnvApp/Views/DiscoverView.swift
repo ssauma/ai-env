@@ -382,7 +382,15 @@ private struct RepoDetailInstallSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let aiError {
-                Text(aiError).font(.caption).foregroundStyle(.red)
+                Text(aiError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.25)))
             } else if let aiResult {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {

@@ -750,8 +750,7 @@ public final class AppStore {
             let duration = Date().timeIntervalSince(start)
 
             guard output.exitCode == 0 else {
-                let errText = output.stderr.isEmpty ? output.stdout : output.stderr
-                throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: SecretRedactor.redactInlineSecrets(errText))
+                throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: output.combinedErrorMessage)
             }
             let trimmed = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -961,8 +960,7 @@ public final class AppStore {
             let invocation = asvc.buildInvocation(for: assessor, prompt: prompt, workingDirectory: scratchDir)
             let output = try await asvc.processExecutor(invocation, 120)
             guard output.exitCode == 0 else {
-                let err = output.stderr.isEmpty ? output.stdout : output.stderr
-                throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: SecretRedactor.redactInlineSecrets(err))
+                throw CLIAssessmentError.nonZeroExit(code: output.exitCode, message: output.combinedErrorMessage)
             }
 
             guard let decoded = JSONCodec.decodeFlexible(output.stdout, as: AIRefinementResponse.self),
